@@ -122,7 +122,7 @@ class ReadScreenDialog(QDialog):
         self.fps.setValue(2)
         self.translate = QCheckBox('Translate Immediately')
         self.auto_cover = QCheckBox('Auto-Cover Original Hardsubs')
-        self.auto_cover.setChecked(True)
+        self.auto_cover.setChecked(False)
         opts.addWidget(field_label('FPS'))
         opts.addWidget(self.fps)
         opts.addWidget(self.translate)

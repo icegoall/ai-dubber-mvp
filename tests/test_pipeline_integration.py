@@ -32,7 +32,7 @@ class AppSettingsRenderDefaultsTests(unittest.TestCase):
 
     def test_shipped_render_defaults_are_the_dataclass_defaults(self):
         settings = AppSettings()
-        self.assertEqual(settings.render_bgm_volume, 0.0)
+        self.assertEqual(settings.render_bgm_volume, 0.28)
         self.assertEqual(settings.render_voice_volume, 1.8)
         self.assertTrue(settings.render_ducking_enabled)
         self.assertEqual(settings.render_ducking_strength, "strong")
@@ -44,7 +44,7 @@ class AppSettingsRenderDefaultsTests(unittest.TestCase):
         self.assertEqual(settings.render_final_speed, 1.0)
 
     def test_save_and_load_round_trips_the_render_defaults(self):
-        settings = AppSettings(gemini_api_key="k", render_voice_volume=1.55,
+        settings = AppSettings(gemini_api_key="k", render_bgm_volume=0.0, render_voice_volume=1.55,
                                render_burn_subs=False, render_font_size=30,
                                render_ducking_strength="medium", render_final_speed=1.1)
         save_settings(settings, self.path)
@@ -70,7 +70,7 @@ class AppSettingsRenderDefaultsTests(unittest.TestCase):
         }), encoding="utf-8")
         loaded = load_settings(self.path)
         self.assertEqual(loaded.gemini_api_key, "legacy")
-        self.assertEqual(loaded.render_bgm_volume, 0.0)
+        self.assertEqual(loaded.render_bgm_volume, 0.28)
         self.assertEqual(loaded.render_voice_volume, 1.8)
         self.assertTrue(loaded.render_ducking_enabled)
         self.assertEqual(loaded.render_ducking_strength, "strong")
@@ -84,7 +84,7 @@ class AppSettingsRenderDefaultsTests(unittest.TestCase):
 
     def test_a_missing_file_yields_the_shipped_defaults(self):
         loaded = load_settings(self.root / "config" / "does_not_exist.json")
-        self.assertEqual(loaded.render_bgm_volume, 0.0)
+        self.assertEqual(loaded.render_bgm_volume, 0.28)
         self.assertTrue(loaded.render_burn_subs)
 
     def test_a_hand_edited_settings_file_cannot_break_the_render(self):
@@ -103,8 +103,8 @@ class AppSettingsRenderDefaultsTests(unittest.TestCase):
 class SettingsToMixConfigTests(unittest.TestCase):
     def test_shipped_mix_config(self):
         config = mix_config_from_settings(AppSettings())
-        self.assertAlmostEqual(config.bgm_volume, 0.0)
-        self.assertTrue(config.original_muted, "the shipped mix must mute the original soundtrack")
+        self.assertAlmostEqual(config.bgm_volume, 0.28)
+        self.assertFalse(config.original_muted)
         self.assertAlmostEqual(config.voice_volume, 1.8)
         self.assertTrue(config.ducking_enabled)
         self.assertEqual(config.ducking_strength, "strong")
@@ -121,7 +121,7 @@ class SettingsToMixConfigTests(unittest.TestCase):
 
     def test_none_overrides_are_ignored(self):
         config = mix_config_from_settings(AppSettings(), bgm_volume=None)
-        self.assertAlmostEqual(config.bgm_volume, 0.0)
+        self.assertAlmostEqual(config.bgm_volume, 0.28)
 
     def test_reference_subtitle_style_and_burn_flag(self):
         settings = AppSettings()
@@ -271,7 +271,7 @@ class PipelineWorkerWiringTests(unittest.TestCase):
         # The ASS is written into this tab's workspace, next to the timeline.
         self.assertEqual(kwargs["subtitle_path"], str(self.work_dir / "subtitles.ass"))
 
-    def test_render_defaults_to_a_muted_mix_config_when_none_is_given(self):
+    def test_render_defaults_to_the_reference_mix_config_when_none_is_given(self):
         from src.audio_mixer import MixConfig
 
         worker = PipelineWorker("render", video=str(self.video), segments=[],
@@ -285,10 +285,10 @@ class PipelineWorkerWiringTests(unittest.TestCase):
         _, kwargs = mix.call_args
         config = kwargs["config"]
         self.assertIsInstance(config, MixConfig)
-        self.assertAlmostEqual(config.bgm_volume, 0.0)
+        self.assertAlmostEqual(config.bgm_volume, 0.28)
         self.assertAlmostEqual(config.voice_volume, 1.8)
         self.assertEqual(config.ducking_strength, "strong")
-        self.assertFalse(kwargs["burn_subs"])   # the worker defaults; the GUI passes True
+        self.assertTrue(kwargs["burn_subs"])
 
     def test_transcription_keeps_work_dir_and_prefers_captions(self):
         worker = PipelineWorker("transcribe", video=str(self.video), voice="M",
@@ -308,7 +308,7 @@ class PipelineWorkerWiringTests(unittest.TestCase):
 
 
 class MainWindowRenderDefaultsTests(unittest.TestCase):
-    """A fresh window opens on the shipped render (original muted), and a saved project still wins."""
+    """A fresh window opens on the shipped render (original at 0.28), and a saved project still wins."""
 
     def setUp(self):
         import src.ui.main_window as ui
@@ -336,7 +336,7 @@ class MainWindowRenderDefaultsTests(unittest.TestCase):
         self.assertTrue(window.burn_subs.isChecked(), "Khmer subtitles are burned by default")
         self.assertTrue(window.keep_vocals.isChecked())
         self.assertEqual(window.separation.currentData(), "center_cancel")
-        self.assertEqual(window.bgm_slider.value(), 0)
+        self.assertEqual(window.bgm_slider.value(), 28)
         self.assertEqual(window.voice_slider.value(), 180)
         self.assertTrue(window.ducking.isChecked())
         self.assertEqual(window.duck_strength.currentText().lower(), "strong")
@@ -351,7 +351,7 @@ class MainWindowRenderDefaultsTests(unittest.TestCase):
                                        "mix_config": {}, "subtitle_style": {}})
         self.assertTrue(self.window.burn_subs.isChecked())
         self.assertTrue(self.window.keep_vocals.isChecked())
-        self.assertEqual(self.window.bgm_slider.value(), 0)
+        self.assertEqual(self.window.bgm_slider.value(), 28)
         self.assertEqual(self.window.voice_slider.value(), 180)
         self.assertEqual(self.window.final_speed.currentText(), "1.0x")
 
@@ -398,7 +398,7 @@ class MainWindowRenderDefaultsTests(unittest.TestCase):
         self.assertTrue(captured["keep_original"])
         self.assertEqual(captured["separation_mode"], "center_cancel")
         config = captured["mix_config"]
-        self.assertAlmostEqual(config.bgm_volume, 0.0)
+        self.assertAlmostEqual(config.bgm_volume, 0.28)
         self.assertAlmostEqual(config.voice_volume, 1.8)
         self.assertEqual(config.ducking_strength, "strong")
         self.assertEqual(config.final_speed, 1.0)

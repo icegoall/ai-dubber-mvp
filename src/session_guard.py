@@ -39,6 +39,12 @@ _ACCESS_DENIED = 5
 
 def process_start_token(pid: int) -> int | None:
     """Start time of ``pid`` (Windows FILETIME), used to tell a reused PID from the original."""
+    if os.name == "posix" and pid > 0:
+        # Linux /proc field 22 is the process start time in ticks since boot.
+        try:
+            return int(Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[19])
+        except (OSError, IndexError, ValueError):
+            return None
     if os.name != "nt" or pid <= 0:
         return None
     k32 = _kernel32()

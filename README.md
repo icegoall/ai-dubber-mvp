@@ -15,11 +15,7 @@ and unattended runs. The same `src/` pipeline powers both entry points.
   cloning and style-prompt Voice Design.
 - Mix layered multi-voice Crowd DSP clips with timing, pitch, panning, and depth
   controls.
-- Produce audio with center-channel attenuation by default, or optional Demucs
-  BGM/SFX separation. Original source audio can be restored in longer dialogue
-  gaps.
-- Burn Khmer `.ass` subtitles into the video and cover existing hardcoded text
-  with blur, pixelate, or solid-color boxes.
+- Keep the original soundtrack quietly under Khmer. Demucs and caption covers are optional.
 - Align starts to speech with VAD, find and repair missed dialogue gaps, and
   read hardcoded subtitles with optional RapidOCR.
 - Process episode folders in unattended batch runs, reusing same-stem SRTs and
@@ -63,7 +59,7 @@ only the features you plan to use, preferably in a separate environment first.
 | Hardcoded-subtitle OCR | `python -m pip install rapidocr-onnxruntime` | The GUI and CLI report a clear message when RapidOCR is unavailable. OCR can use CPU; frame sampling and recognition time depend on video length and resolution. |
 | Alternate RapidOCR + ONNX Runtime packages | `python -m pip install rapidocr onnxruntime` | Use this combination when using the standalone `rapidocr` distribution. |
 | Neural speech activity detection | `python -m pip install silero-vad-lite` | The built-in energy VAD remains available when this package is absent. A CPU is sufficient for short clips. |
-| Demucs vocal/BGM separation | `python -m pip install demucs` | Demucs brings a heavier ML stack and may download model weights on first use. A compatible NVIDIA GPU is recommended; CPU separation can be slow. Without Demucs the renderer uses center-channel attenuation. |
+| Demucs vocal/BGM separation | `python -m pip install demucs` | Demucs brings a heavier ML stack and may download model weights on first use. A compatible NVIDIA GPU is recommended; CPU separation can be slow. Without Demucs the renderer keeps the full soundtrack. |
 | VoxCPM2 cloning and Voice Design | `python -m pip install voxcpm soundfile` | A CUDA-enabled NVIDIA GPU with at least 8 GB VRAM is recommended. Model weights are fetched when the engine loads; the app falls back to Edge TTS if VoxCPM2 is unavailable. |
 
 Installing these packages can add substantial dependencies, especially Demucs
@@ -74,9 +70,7 @@ packages; use the source environment to run those integrations.
 
 Open **Settings** in the desktop app to set the Gemini API key, Gemini base URL,
 translation model, default Khmer font, FFmpeg/FFprobe locations, Low-Spec Smooth
-Mode, and two-minute autosave. Available models are `gemini-3.5-flash-lite`
-(default; fast and low-cost), `gemini-3.8-flash` (higher reasoning for complex
-drama dialogue), `gemini-3.1-flash-lite`, and `gemini-4-hydrogen`. Settings are
+Mode, and two-minute autosave. Available models include `gemini-3.8-flash` (default), `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, and `gemini-4-hydrogen`. Settings are
 saved in `config/settings.json` beside the source project or installed
 application.
 
@@ -94,6 +88,31 @@ FFmpeg lookup order is: configured executable path, app or bundled `bin/`
 folder, then system `PATH`. The source tree needs FFmpeg/FFprobe on `PATH` unless
 paths are configured. The Windows release build stages both executables by
 default; pass `--skip-ffmpeg` to keep them external.
+
+## Reference dubbing defaults
+
+A fresh project keeps the original speech, music and effects at 0.28 throughout the video.
+Khmer runs at 1.8 with strong ducking (9:1). Original Sound in Gaps starts off.
+A saved zero stays muted. Missing volume settings inherit 0.28. Use
+`--bgm-volume 0` for mute or `--no-burn-subs` for audio only over the original picture.
+The default export is H.264/AAC at 1.0×. Khmer burns at bottom center in white
+Leelawadee UI, size 24, outline 2, bottom margin 10 on a 1080-high canvas.
+Cover is off. Check the lowest Chinese line in preview and shorten long translations
+if they wrap over it. Embedded caption heights vary by video.
+
+SRT takes priority. Otherwise the app tries optional RapidOCR, uses readable Chinese
+captions with Whisper context, and keeps uncovered speech. Without reliable OCR it
+uses Whisper. Nearby phrases are grouped before translation. Standalone fillers keep
+only the continuous source sound. The configured Gemini model (default
+`gemini-3.8-flash` where available) receives the series glossary. On quota exhaustion,
+retry translation in the same workspace or use `--resume` to reuse completed rows.
+
+Use **Ready to Render** for source counts, review flags and row errors. After TTS,
+select a row and choose **Preview selected row** under Audio & Voices. The preview
+includes half a second of context on each side where available. Missing or invalid
+Khmer, missing speech, conflicts and lines over 1.5× block full export. Shorten
+the Khmer and regenerate speech. Check speaker choices manually. Existing exports
+stay in place. New versions use a separate timestamped candidate name.
 
 ## Workflows
 

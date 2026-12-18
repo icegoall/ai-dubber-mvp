@@ -82,16 +82,17 @@ class Phase7Tests(unittest.TestCase):
 
                 bundled = root / "bin"
                 bundled.mkdir(exist_ok=True)
-                (bundled / "ffmpeg.exe").write_bytes(b"bundled ffmpeg")
-                (bundled / "ffprobe.exe").write_bytes(b"bundled ffprobe")
+                suffix = ".exe" if os.name == "nt" else ""
+                (bundled / ("ffmpeg" + suffix)).write_bytes(b"bundled ffmpeg")
+                (bundled / ("ffprobe" + suffix)).write_bytes(b"bundled ffprobe")
                 with mock.patch.object(app_settings.shutil, "which", side_effect=lambda name: f"PATH-{name}"):
                     explicit = resolve_ffmpeg_binaries(settings)
                     self.assertEqual(explicit, (str(Path(settings.ffmpeg_path).resolve()), str(Path(settings.ffprobe_path).resolve())))
                     bundled_result = resolve_ffmpeg_binaries(AppSettings())
-                    self.assertTrue(Path(bundled_result[0]).samefile(bundled / "ffmpeg.exe"))
-                    self.assertTrue(Path(bundled_result[1]).samefile(bundled / "ffprobe.exe"))
-                    (bundled / "ffmpeg.exe").unlink()
-                    (bundled / "ffprobe.exe").unlink()
+                    self.assertTrue(Path(bundled_result[0]).samefile(bundled / ("ffmpeg" + suffix)))
+                    self.assertTrue(Path(bundled_result[1]).samefile(bundled / ("ffprobe" + suffix)))
+                    (bundled / ("ffmpeg" + suffix)).unlink()
+                    (bundled / ("ffprobe" + suffix)).unlink()
                     self.assertEqual(resolve_ffmpeg_binaries(AppSettings()), ("PATH-ffmpeg", "PATH-ffprobe"))
 
     def test_diagnostics_and_report_have_required_fields(self):

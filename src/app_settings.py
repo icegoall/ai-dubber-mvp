@@ -49,9 +49,7 @@ class AppSettings:
     # Reference render choices shared by the GUI (Auto-Dub All / Render MP4) and presets.
     # Settings files written before these keys existed keep loading: the dataclass
     # defaults below fill them in.
-    # The user asked for the original soundtrack to be closed (silent) so only the Khmer
-    # voice is heard; 0.0 is a full mute, not a quiet bed.
-    render_bgm_volume: float = 0.0
+    render_bgm_volume: float = 0.28
     render_voice_volume: float = 1.8
     render_ducking_enabled: bool = True
     render_ducking_strength: str = "strong"
@@ -227,3 +225,22 @@ def subtitle_style_from_settings(settings, **overrides):
 def burn_subs_from_settings(settings) -> bool:
     """The reference render burns Khmer subtitles; the checkbox starts from here."""
     return bool(settings.render_burn_subs)
+
+
+def render_options(settings, preset=None):
+    """Resolve partial presets without losing explicit zero/False choices."""
+    preset = preset or {}
+    style = preset.get("subtitle_style", {})
+    cover = preset.get("cover_box", {})
+    return dict(
+        config=mix_config_from_settings(settings, **preset.get("mix_config", {})),
+        burn_subs=style.get("burn_subs", burn_subs_from_settings(settings)),
+        subtitle_style=subtitle_style_from_settings(settings, **{
+            k: v for k, v in style.items()
+            if k in {"font", "font_size", "color", "outline", "shadow", "margin_v"}
+        }),
+        cover_box=cover, cover_mode=cover.get("mode", "solid") if cover.get("enabled") else "none",
+        cover_color=cover.get("color", "black"), cover_opacity=cover.get("opacity", 1),
+        separation_mode=preset.get("separation_mode", DEFAULT_SEPARATION_MODE),
+        keep_original_vocals=preset.get("keep_original_vocals", DEFAULT_KEEP_ORIGINAL_VOCALS),
+    )

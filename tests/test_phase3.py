@@ -33,7 +33,7 @@ class Phase3BackendTests(unittest.TestCase):
             issues=check_ready_to_render(rows,wav)
             self.assertTrue(any('TTS clip is missing' in i['message'] for i in issues))
             self.assertTrue(any('Overlaps' in i['message'] for i in issues))
-            self.assertTrue(any(i['severity']=='warning' and 'speed' in i['message'] for i in issues))
+            self.assertTrue(any(i['severity']=='error' and 'speed' in i['message'] for i in issues))
 
     def test_ass_and_filter_graphs(self):
         with tempfile.TemporaryDirectory() as td:

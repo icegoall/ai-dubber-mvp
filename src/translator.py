@@ -478,11 +478,11 @@ def _post_with_retry(
                                 raise TranslationQuotaExhausted(
                                     f"Gemini interaction poll hit HTTP "
                                     f"{result_response.status_code}: "
-                                    f"{result_response.text[:200]}"
+                                    f"{result_response.text.replace(key, '[redacted]')[:200]}"
                                 )
                             raise RuntimeError(
                                 f"Gemini interaction poll HTTP {result_response.status_code}: "
-                                f"{result_response.text[:300]}"
+                                f"{result_response.text.replace(key, '[redacted]')[:300]}"
                             )
                         result = result_response.json()
                         if time.monotonic() - last_notice >= 30:
@@ -494,7 +494,7 @@ def _post_with_retry(
                     if result.get("status") != "completed":
                         raise RuntimeError(
                             f"Gemini translation interaction ended with status "
-                            f"{result.get('status')}: {result.get('errors', [])}"
+                            f"{result.get('status')}: {str(result.get('errors', [])).replace(key, '[redacted]')}"
                         )
                     text = "\n".join(
                         str(block.get("text", ""))
@@ -506,7 +506,7 @@ def _post_with_retry(
                     return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
                 return result
             if response.status_code in RETRYABLE_STATUS:
-                last_error = RuntimeError(f"HTTP {response.status_code}: {response.text[:200]}")
+                last_error = RuntimeError(f"HTTP {response.status_code}: {response.text.replace(key, '[redacted]')[:200]}")
                 # Google reports an exhausted quota either as HTTP 429 or as a
                 # RESOURCE_EXHAUSTED body, so both must get the patient retry budget.
                 if response.status_code == 429 or is_quota_error(response.text):
@@ -517,13 +517,13 @@ def _post_with_retry(
                 if is_quota_error(response.text):
                     raise TranslationQuotaExhausted(
                         f"Gemini API HTTP {response.status_code} reports an exhausted "
-                        f"quota: {response.text[:300]}"
+                        f"quota: {response.text.replace(key, '[redacted]')[:300]}"
                     )
                 raise RuntimeError(
-                    f"Gemini API HTTP {response.status_code}: {response.text[:300]}"
+                    f"Gemini API HTTP {response.status_code}: {response.text.replace(key, '[redacted]')[:300]}"
                 )
         except httpx.RequestError as exc:
-            last_error = exc
+            last_error = RuntimeError(str(exc).replace(key, '[redacted]'))
         if attempt >= limit:
             break
         pause = min(MAX_RETRY_WAIT, wait_hint + 1.0) if wait_hint is not None else delay
@@ -771,7 +771,7 @@ def translate_segments(
             raise RuntimeError(
                 f"Khmer translation is incomplete: Gemini RESOURCE_EXHAUSTED (API quota "
                 f"exhausted) after {len(pending) - len(remaining)} of {len(pending)} row(s). "
-                f"{len(remaining)} row(s) still need translation (ids: {remaining[:20]}). "
+                f"{len(remaining)} row(s) still need translation (ids: {remaining}). "
                 f"Nothing unfinished was written to the timeline. "
                 f"Finished rows were saved to {checkpoint_path or 'the timeline'}; "
                 f"run translation again later to resume. Underlying error: {exc}"

@@ -27,7 +27,7 @@ Requires `ffmpeg` / `ffprobe` on `PATH`.
 ## Usage
 
 ```powershell
-# Full automatic run (Whisper transcription)
+# Full automatic run (optional OCR and Whisper)
 python main.py --video input/clip.mp4
 
 # Reuse an existing transcript
@@ -46,7 +46,7 @@ Arguments:
 | `--voice` | `M` | Default speaker (`M`/`F`) for SRT/Whisper segments |
 | `--output` | `output/dubbed.mp4` | Destination path |
 | `--resume` | off | Skip stages already completed in `temp/timeline.json` |
-| `--keep-original-vocals` | off | Skip centre-channel vocal attenuation |
+| `--keep-original-vocals` | on | Preserve original vocals |
 
 ## Architecture
 
@@ -68,32 +68,44 @@ video -> temp/source_16k.wav -> timeline.json -> Khmer target_text
 
 ### Translation
 
-`src/translator.py` calls Google's native Gemini `generateContent` endpoint
-with `httpx`, using the `GEMINI_API_KEY` header. The default base URL is
+`src/translator.py` calls Google's Gemini Interactions or `generateContent` endpoint
+with `httpx`, using the `x-goog-api-key` header. The default base URL is
 `https://generativelanguage.googleapis.com/v1beta` and the default model is
-`gemini-3.5-flash-lite`. Available settings include `gemini-3.8-flash`,
+`gemini-3.8-flash`. Available settings include `gemini-3.5-flash-lite`,
 `gemini-3.1-flash-lite`, and `gemini-4-hydrogen`. Lines are sent in batches of
 8; each line carries its slot duration in ms so Gemini keeps Khmer dialogue
 concise enough to fit. Transient API errors (429/5xx, connection faults) are
-retried with exponential backoff (4 attempts). Legacy `longcat-2.5` and
+retried with exponential backoff (up to six attempts for quota errors). Legacy `longcat-2.5` and
 `deepseek-v4.1-flash` settings are migrated to the Gemini default when loaded.
 
-### Audio mixing
+## Reference dubbing defaults
 
-1. `ffprobe` measures each TTS clip; if `clip_sec > slot_sec + 0.15`, the clip
-   is sped up with a chained `atempo` filter (each stage <= 1.5x, up to 6
-   stages) so it never overruns its slot.
-2. Every clip is delayed to its `start_ms` with `adelay`.
-3. Delayed clips are summed with `amix=normalize=0` into one voice track.
-4. The original audio is attenuated at the centre channel
-   (`sidechaincompress` against `0.5*FL + 0.5*FR`) unless
-   `--keep-original-vocals` is set.
-5. The voice track ducks the (attenuated) background via a second
-   `sidechaincompress`.
-6. The ducked background and the voice track are summed with a final
-   `amix=normalize=0` - `sidechaincompress` only ducks, it does not mix the
-   sidechain signal into the output.
-7. Result is muxed with `-c:v copy -c:a aac -b:a 192k`.
+A fresh project keeps the original speech, music and effects at 0.28 throughout the video.
+Khmer runs at 1.8 with strong ducking (9:1). Original Sound in Gaps starts off.
+A saved zero stays muted. Missing volume settings inherit 0.28. Use
+`--bgm-volume 0` for mute or `--no-burn-subs` for audio only over the original picture.
+The default export is H.264/AAC at 1.0×. Khmer burns at bottom center in white
+Leelawadee UI, size 24, outline 2, bottom margin 10 on a 1080-high canvas.
+Cover is off. Check the lowest Chinese line in preview and shorten long translations
+if they wrap over it. Embedded caption heights vary by video.
+
+SRT takes priority. Otherwise the app tries optional RapidOCR, uses readable Chinese
+captions with Whisper context, and keeps uncovered speech. Without reliable OCR it
+uses Whisper. Nearby phrases are grouped before translation. Standalone fillers keep
+only the continuous source sound. The configured Gemini model (default
+`gemini-3.8-flash` where available) receives the series glossary. On quota exhaustion,
+retry translation in the same workspace or use `--resume` to reuse completed rows.
+
+Use **Ready to Render** for source counts, review flags and row errors. After TTS,
+select a row and choose **Preview selected row** under Audio & Voices. The preview
+includes half a second of context on each side where available. Missing or invalid
+Khmer, missing speech, conflicts and lines over 1.5× block full export. Shorten
+the Khmer and regenerate speech. Check speaker choices manually. Existing exports
+stay in place. New versions use a separate timestamped candidate name.
+
+The mixer borrows nearby silence, delays clips to planned starts and limits peaks
+at 4× sample rate without automatic gain. FFprobe checks staged streams and duration
+before publishing. Without captions or speed changes the video stream can be copied.
 
 Implementation notes:
 
@@ -197,7 +209,7 @@ existing faster-whisper dependency, and translation requires `GEMINI_API_KEY`.
 ## Phase 3 modules
 
 `src/audio_separator.py` optionally uses a Demucs executable for cached vocal
-separation; when unavailable it returns to the existing center-channel mixer.
+separation; when unavailable it returns to the full original soundtrack.
 `src/video_styler.py` writes UTF-8 BOM ASS subtitles and builds cover/subtitle
 video filters. `src/preflight.py` reports render readiness issues, while
 `src/project_store.py` reads and writes `.dubproj.json` projects and named JSON
@@ -212,10 +224,9 @@ The CLI accepts `--separation center_cancel|demucs_bgm|demucs_sfx_only`,
 `--burn-subs`, `--cover-mode none|blur|pixelate|solid`,
 `--quality best|balanced|small`, `--final-speed` (1.0–1.25), and
 `--original-in-gaps`. Demucs remains optional; absence falls back to the
-center-channel mix. `MixConfig` controls bed/voice gain, ducking, gap restoration,
+original soundtrack mix. `MixConfig` controls bed/voice gain, ducking, gap restoration,
 video quality, and final playback speed. Segment rows may set
-`keep_original: true` to omit that row's synthesized clip and restore source
-audio for its interval.
+`keep_original: true` to omit that row's synthesized clip and retain the source at its configured gain.
 
 ## Phase 3C desktop studio
 
@@ -273,7 +284,7 @@ subtitle band, and OCR reading reports a clear error. OCR functions can be
 injected for deterministic tests and offline integrations.
 
 Use `python main.py --read-screen --ocr-fps 2.0 --ocr-roi 0.05,0.72,0.90,0.25`
-to read burned-in subtitles instead of Whisper (unless an SRT was supplied).
+to read burned-in subtitles with Whisper context (unless an SRT was supplied).
 `--auto-cover` uses the detected subtitle band for the hardsub cover box.
 Batch automation exposes matching OCR and auto-cover options. The desktop
 **Read Screen (OCR)** dialog previews frames, adjusts a normalized ROI, reads

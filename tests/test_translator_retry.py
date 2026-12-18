@@ -48,6 +48,22 @@ def _rows(*ids):
 
 
 class TranslatorRetryTests(unittest.TestCase):
+    def test_quota_preserves_completed_rows_and_resumes_only_missing_ids(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / "checkpoint.json"
+            options = dict(batch_size=1, api_key="offline", model="mock", checkpoint_path=checkpoint)
+            client = _ScriptedClient(_answer((1, KHMER_1)))
+            with mock.patch.object(client, "post", side_effect=[
+                    _Response(_answer((1, KHMER_1))), translator.TranslationQuotaExhausted("quota")]):
+                with self.assertRaisesRegex(RuntimeError, r"ids: \[2\]"):
+                    translator.translate_segments(_rows(1, 2), client=client, **options)
+            resumed = _ScriptedClient(_answer((2, KHMER_2)))
+            rows = translator.translate_segments(_rows(1, 2), client=resumed, **options)
+            self.assertEqual([row["target_text"] for row in rows], [KHMER_1, KHMER_2])
+            self.assertEqual(len(resumed.prompts), 1)
+
     def run_translate(self, rows, client):
         settings = AppSettings(gemini_api_key="k", gateway_url="https://example.test/v1beta", translation_model="m")
         out = io.StringIO()

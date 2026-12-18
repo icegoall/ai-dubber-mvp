@@ -65,18 +65,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--keep-original-vocals",
-        action="store_true",
+        action="store_true", default=None,
         help="Do not attenuate the original centre-channel vocals",
     )
-    parser.add_argument("--separation", choices=["center_cancel", "demucs_bgm", "demucs_sfx_only"], default="center_cancel")
-    parser.add_argument("--burn-subs", action="store_true")
-    parser.add_argument("--cover-mode", choices=["none", "blur", "pixelate", "solid"], default="none")
-    parser.add_argument("--quality", choices=["best", "balanced", "small"], default="balanced")
-    parser.add_argument("--final-speed", type=float, choices=[1.0, 1.05, 1.1, 1.15, 1.2, 1.25], default=1.0)
-    parser.add_argument("--original-in-gaps", action="store_true")
+    parser.add_argument("--separation", choices=["center_cancel", "demucs_bgm", "demucs_sfx_only"], default=None)
+    parser.add_argument("--burn-subs", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--bgm-volume", type=float, help="Original volume (default 0.28, zero mutes)")
+    parser.add_argument("--cover-mode", choices=["none", "blur", "pixelate", "solid"], default=None)
+    parser.add_argument("--quality", choices=["best", "balanced", "small"], default=None)
+    parser.add_argument("--final-speed", type=float, choices=[1.0, 1.05, 1.1, 1.15, 1.2, 1.25], default=None)
+    parser.add_argument("--original-in-gaps", action="store_true", default=None)
     parser.add_argument("--align-start-times", action="store_true", help="Align subtitle starts to detected speech onsets")
     parser.add_argument("--fill-missed-parts", action="store_true", help="Recover uncovered speech gaps")
-    parser.add_argument("--read-screen", action="store_true", help="Read burned-in subtitles with OCR instead of Whisper")
+    parser.add_argument("--read-screen", action="store_true", help="Read burned-in subtitles with OCR with Whisper context")
     parser.add_argument("--ocr-fps", type=float, default=2.0)
     parser.add_argument("--ocr-roi", default=None, help="Normalized OCR crop x,y,w,h")
     parser.add_argument("--auto-cover", action="store_true", help="Cover the OCR-detected subtitle region")
@@ -145,9 +146,25 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = parse_args(argv)
 
+    from src.project_store import load_preset
+    from src.app_settings import load_settings, render_options
+    preset = load_preset(args.preset) if args.preset else {}
+    for key, value in dict(bgm_volume=args.bgm_volume, final_speed=args.final_speed,
+                           export_quality=args.quality, original_in_gaps=args.original_in_gaps).items():
+        if value is not None:
+            preset.setdefault("mix_config", {})[key] = value
+    if args.burn_subs is not None:
+        preset.setdefault("subtitle_style", {})["burn_subs"] = args.burn_subs
+    if args.separation:
+        preset["separation_mode"] = args.separation
+    if args.keep_original_vocals:
+        preset["keep_original_vocals"] = True
+    if args.cover_mode:
+        preset.setdefault("cover_box", {}).update(enabled=args.cover_mode!="none", mode=args.cover_mode,
+                                                  x=0, y=.75, w=1, h=.25)
     if args.batch_dir:
         from src.batch_runner import run_batch
-        results=run_batch(args.batch_dir,args.output_dir,preset=args.preset,series_profile=args.series,skip_existing=args.skip_existing,align_start_times=args.align_start_times,fill_missed_parts=args.fill_missed_parts,use_read_screen=args.read_screen,ocr_fps=args.ocr_fps,ocr_roi=tuple(map(float,args.ocr_roi.split(','))) if args.ocr_roi else None,auto_cover_from_ocr=args.auto_cover,tts_engine=args.tts_engine,voice_profile_id=args.voice_profile)
+        results=run_batch(args.batch_dir,args.output_dir,preset=preset,series_profile=args.series,skip_existing=args.skip_existing,align_start_times=args.align_start_times,fill_missed_parts=args.fill_missed_parts,use_read_screen=args.read_screen,ocr_fps=args.ocr_fps,ocr_roi=tuple(map(float,args.ocr_roi.split(','))) if args.ocr_roi else None,auto_cover_from_ocr=args.auto_cover,tts_engine=args.tts_engine,voice_profile_id=args.voice_profile)
         failures=[r for r in results if r['status']=='Failed']
         print(f"Batch complete: {len(results)-len(failures)} succeeded/skipped, {len(failures)} failed")
         return 1 if failures else 0
@@ -182,8 +199,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.read_screen:
             from src.screen_reader import read_screen_subtitles
             result=read_screen_subtitles(video,'temp/ocr',fps=args.ocr_fps,roi=tuple(map(float,args.ocr_roi.split(','))) if args.ocr_roi else (0.05,0.72,0.90,0.25),default_speaker=args.voice,series_profile=series_profile)
-            segments=result['segments'];detected_roi=result['detected_roi'];save_timeline(segments,TIMELINE)
+            segments=result['segments']
+            detected_roi=result['detected_roi']
+            from src.transcriber import with_speech_context
+            segments=with_speech_context(video, segments, 'temp/source_16k.wav', args.voice)
         else: segments=build_timeline(video,speaker=args.voice,timeline_path=TIMELINE)
+        from src.translator import group_dialogue_segments
+        segments=group_dialogue_segments(segments)
+        save_timeline(segments,TIMELINE)
     else:
         print("\n[1/5] Timeline already present - skipping transcription")
 
@@ -218,9 +241,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("\n[3/5] Synthesising Khmer speech")
         if args.resume:
-            synthesize_missing(segments,voice_overrides=(series_profile or {}).get('voice_overrides'),tts_engine=args.tts_engine,voice_profile_id=args.voice_profile)
+            synthesize_missing(segments,strict=True,voice_overrides=(series_profile or {}).get('voice_overrides'),tts_engine=args.tts_engine,voice_profile_id=args.voice_profile)
         else:
-            synthesize(segments,voice_overrides=(series_profile or {}).get('voice_overrides'),tts_engine=args.tts_engine,voice_profile_id=args.voice_profile)
+            synthesize(segments,strict=True,voice_overrides=(series_profile or {}).get('voice_overrides'),tts_engine=args.tts_engine,voice_profile_id=args.voice_profile)
         save_timeline(segments, TIMELINE)
 
     # Step 5: mix.
@@ -239,21 +262,11 @@ def main(argv: list[str] | None = None) -> int:
         print("\n[5/5] Mixing dubbed audio")
         from src.voxcpm_engine import unload_model
         unload_model()
-        mix(
-            video,
-            segments,
-            output_path=output,
-            keep_original_vocals=args.keep_original_vocals,
-            original_wav=ORIGINAL_WAV,
-            config=__import__("src.audio_mixer", fromlist=["MixConfig"]).MixConfig(
-                export_quality=args.quality, final_speed=args.final_speed,
-                original_in_gaps=args.original_in_gaps,
-            ),
-            separation_mode=args.separation,
-            burn_subs=args.burn_subs,
-            cover_mode=args.cover_mode,
-            cover_box={"enabled": args.cover_mode != "none" or args.auto_cover, "x": (detected_roi or (0,.75,1,.25))[0], "y": (detected_roi or (0,.75,1,.25))[1], "w": (detected_roi or (0,.75,1,.25))[2], "h": (detected_roi or (0,.75,1,.25))[3]},
-        )
+        if args.auto_cover:
+            x,y,w,h=detected_roi
+            preset.setdefault("cover_box", {}).update(enabled=True, mode=args.cover_mode or "solid", x=x,y=y,w=w,h=h)
+        output=mix(video, segments, output_path=output, original_wav=ORIGINAL_WAV,
+                   **render_options(load_settings(),preset))
 
     verify(str(output))
     print(f"\nDone. Dubbed video: {output}")

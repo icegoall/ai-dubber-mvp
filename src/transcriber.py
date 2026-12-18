@@ -227,6 +227,15 @@ def read_captions(video_path: str | Path, work_dir: str | Path | None = None,
         return []
 
 
+def with_speech_context(video_path, captions, wav_path, speaker="M"):
+    try:
+        speech = transcribe_whisper(extract_audio(video_path, wav_path), speaker=speaker)
+    except Exception as exc:
+        print(f"[transcriber] Whisper context unavailable ({type(exc).__name__}).")
+        speech = []
+    return merge_caption_and_asr_sources(captions, speech, speaker=speaker)
+
+
 def build_timeline(
     video_path: str | Path,
     srt_path: str | Path | None = None,
@@ -254,15 +263,8 @@ def build_timeline(
         else:
             # Captions are the source of truth, but Whisper still runs so the spoken spans the
             # OCR missed become rows instead of vanishing from the dub.
-            speech: list[dict] = []
-            try:
-                wav = extract_audio(video_path, Path(work_dir) / "source_16k.wav" if work_dir else SOURCE_WAV)
-                print(f"[transcriber] Transcribing {wav} with faster-whisper (base/int8) for context")
-                speech = transcribe_whisper(wav, speaker=speaker)
-            except Exception as exc:  # Whisper is supporting context; OCR alone must still dub
-                print(f"[transcriber] Whisper context unavailable "
-                      f"({type(exc).__name__}: {exc}); using OCR captions only")
-            segments = merge_caption_and_asr_sources(captions, speech, speaker=speaker)
+            segments = with_speech_context(video_path, captions,
+                Path(work_dir) / "source_16k.wav" if work_dir else SOURCE_WAV, speaker)
             kinds = Counter(str(segment.get('source_kind')) for segment in segments)
             print(f"[transcriber] Using {kinds.get('ocr', 0)} OCR caption segment(s) and "
                   f"{kinds.get('asr', 0)} ASR-only segment(s) as source text")

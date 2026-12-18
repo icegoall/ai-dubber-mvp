@@ -78,15 +78,17 @@ class PipelineWorker(QObject):
     error = Signal(str)
 
     def __init__(self, action: str, *, video: str = "", srt: str = "", voice: str = "M",
-                 segments: list[dict[str, Any]] | None = None, keep_original: bool = False,
+                 segments: list[dict[str, Any]] | None = None, keep_original: bool = True,
                  mix_config: Any = None, separation_mode: str = "center_cancel",
-                 burn_subs: bool = False, subtitle_style: dict | None = None,
+                 burn_subs: bool = True, subtitle_style: dict | None = None,
                  cover_box: dict | None = None, cover_mode: str = "solid",
                  output_path: str = "output/dubbed.mp4", cover_color: str = "black",
                  cover_opacity: float = 1.0, series_profile: dict | None = None,
                  tts_engine: str = "edge-tts", voice_profile_id: str | None = None,
-                 work_dir: str = "temp", timeline_path: str = "temp/timeline.json"):
+                 preview_id=None, max_tts_speed=1.5, work_dir: str = "temp", timeline_path: str = "temp/timeline.json"):
         super().__init__()
+        self.preview_id = preview_id
+        self.max_tts_speed = max_tts_speed
         # Cooperative cancellation: the UI thread sets this, the worker checks it between stages.
         self._cancel = threading.Event()
         self.action, self.video, self.srt = action, video, srt
@@ -185,6 +187,10 @@ class PipelineWorker(QObject):
 
     def _execute(self) -> Any:
         from src.timeline import load_timeline, save_timeline
+        if self.action == "check":
+            from src.preflight import check_ready_to_render
+            return {"issues": check_ready_to_render(self.segments, self.video,
+                    max_tts_speed=self.max_tts_speed, final_speed=getattr(self.mix_config,"final_speed",1.0))}
         if self.action in ("transcribe", "run_all"):
             self._raise_if_cancelled("transcription")
             from src.voxcpm_engine import unload_model
@@ -245,7 +251,8 @@ class PipelineWorker(QObject):
             from src.timeline import load_timeline
             self.segments = self.segments or load_timeline(self.timeline_path)
             if not self.video: raise RuntimeError("Load a video before rendering")
-            original = extract_original_audio(self.video, Path(self.work_dir) / "original_audio.wav")
+            original = (self.video if self.preview_id is not None else
+                        extract_original_audio(self.video, Path(self.work_dir) / "original_audio.wav"))
             from src.audio_mixer import MixConfig
             result = mix(self.video, self.segments, output_path=self.output_path,
                          keep_original_vocals=self.keep_original, original_wav=original,
@@ -253,7 +260,7 @@ class PipelineWorker(QObject):
                          burn_subs=self.burn_subs, subtitle_style=self.subtitle_style,
                          cover_box=self.cover_box, cover_mode=self.cover_mode,
                          cover_color=self.cover_color, cover_opacity=self.cover_opacity,
-                         work_dir=self.work_dir, subtitle_path=self.subtitle_path)
+                         work_dir=self.work_dir, subtitle_path=self.subtitle_path, **({"preview_id":self.preview_id} if self.preview_id is not None else {}))
             return str(result)
         return self.segments
 
@@ -340,6 +347,16 @@ class ReadScreenWorker(QObject):
     def run(self):
         try:
             from src.screen_reader import read_screen_subtitles
-            result=read_screen_subtitles(self.video,self.work_dir,on_progress=lambda done,total:self.progress.emit(int(done*100/max(1,total))),**self.kwargs)
+            from src.transcriber import with_speech_context
+            from src.translator import group_dialogue_segments, translate_segments
+            options = dict(self.kwargs)
+            translate = options.pop("translate", False)
+            result = read_screen_subtitles(self.video, self.work_dir,
+                on_progress=lambda done,total:self.progress.emit(int(done*100/max(1,total))), **options)
+            rows = with_speech_context(self.video, result["segments"], Path(self.work_dir)/"source_16k.wav")
+            result["segments"] = group_dialogue_segments(rows)
+            if translate and result["segments"]:
+                translate_segments(result["segments"], series_profile=options.get("series_profile"),
+                                   checkpoint_path=Path(self.work_dir)/"translation_checkpoint.json")
             self.finished.emit(result)
         except Exception as exc:self.error.emit(str(exc))

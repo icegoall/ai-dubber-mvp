@@ -144,7 +144,7 @@ def read_screen_subtitles(video_path,work_dir,fps=2.0,roi=DEFAULT_ROI,similarity
   if end-start<min_duration_ms:continue
   counts=Counter(t for _,t in group)
   text=max(counts,key=lambda s:(counts[s],sum(ch.isalnum() for ch in s),len(s)))
-  seg=new_segment(len(segments)+1,start,end,default_speaker,text);seg['keep_original']=False;segments.append(seg)
+  seg=new_segment(len(segments)+1,start,end,default_speaker,text);seg['source_kind']='ocr';seg['keep_original']=False;segments.append(seg)
  if translate and segments:
   if translate_fn is None:
    from .translator import translate_segments

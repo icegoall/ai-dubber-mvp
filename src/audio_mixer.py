@@ -3,7 +3,7 @@ import functools, os, shutil, subprocess, tempfile, time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from .app_settings import resolve_ffmpeg_binaries
+from .app_settings import AppSettings, resolve_ffmpeg_binaries
 from .proc import text_kwargs
 FFMPEG,FFPROBE=resolve_ffmpeg_binaries()
 STDERR_TAIL_LINES=25
@@ -13,10 +13,7 @@ SAMPLE_RATE=48000; SLOT_BUFFER_SEC=.15; ATEMPO_MAX=1.5; ATEMPO_MAX_STEPS=6; ORIG
 RENDER_PAD_SEC=.10; RENDER_GUARD_SEC=.05
 @dataclass
 class MixConfig:
-    # The app ships with the original soundtrack muted (0.0) so only the Khmer voice is heard.
-    # The voice sits at 1.8 and strong ducking (ratio 9) is still applied whenever a caller asks
-    # for audible original audio. 0.28 is the reference mix of the previously promoted render.
-    bgm_volume: float=0.0
+    bgm_volume: float=AppSettings.render_bgm_volume
     voice_volume: float=1.8
     ducking_enabled: bool=True
     ducking_strength: str='strong'
@@ -116,6 +113,9 @@ def plan_render_slots(segments,total_duration=None,probe=None,max_speed=ATEMPO_M
         if index+1<len(ordered): nxt=int(ordered[index+1]['start_ms'])
         elif total_ms is not None: nxt=total_ms
         else: nxt=end
+        if total_ms is not None:
+            nxt=min(nxt,total_ms)
+        floor=min(floor,max(0,(nxt-start)/1000))
         want=max(floor,clip+RENDER_PAD_SEC)
         available=max(0.0,(nxt-start)/1000.0-RENDER_GUARD_SEC)
         slot=min(want,max(floor,available))
@@ -126,10 +126,11 @@ def plan_render_slots(segments,total_duration=None,probe=None,max_speed=ATEMPO_M
             needed=clip/max_speed-slot
             shift=min(needed,room_back)
             if shift>1e-9:
-                start=int(round(start-shift*1000))
-                available+=shift
-                slot=min(want,max(floor,available))
-        if slot>0 and clip/slot>max_speed+1e-6:
+                import math
+                earlier=max(prev_end,math.floor(start-shift*1000))
+                slot=min(want,slot+(start-earlier)/1000)
+                start=earlier
+        if slot<=0 or clip/slot>max_speed+1e-6:
             # The clip cannot be spoken at the cap inside this window even after borrowing.
             # Keep the slot inside the free pause so two lines never overlap, cap the speed so
             # the speech is never unnaturally fast, and report the row for a shorter text.
@@ -154,24 +155,27 @@ def build_filter_graph(segments,keep_original_vocals=True,original_input_index=1
         if at: chain.append(at)
         if cfg.voice_volume!=1: chain.append(f'volume={cfg.voice_volume}')
         onset=max(0,int(seg.get('_planned_start_ms',seg['start_ms'])))
+        if '_planned_end_ms' in seg:
+            chain.append(f"atrim=duration={(seg['_planned_end_ms']-onset)/1000:.3f}")
         chain += [f"adelay={onset}",'pan=stereo|c0=c0|c1=c0']; pieces.append(','.join(chain)+f'[v{ix}]'); voice.append(f'[v{ix}]')
-    if voice: pieces.append(''.join(voice)+f'amix=inputs={len(voice)}:duration=longest:normalize=0,aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,apad,asplit=2[voice_sc][voice_mix]')
-    else: pieces.append(f'anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=duration=86400,asplit=2[voice_sc][voice_mix]')
+    # Equal audio packet sizes prevent sidechaincompress from dropping the final frames.
+    if voice: pieces.append(''.join(voice)+f'amix=inputs={len(voice)}:duration=longest:normalize=0,aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,apad,asetnsamples=n=1024,asplit=2[voice_sc][voice_mix]')
+    else: pieces.append(f'anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=duration=86400,asetnsamples=n=1024,asplit=2[voice_sc][voice_mix]')
     orig=f'[{original_input_index}:a]aresample={SAMPLE_RATE},aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo'
     if background_path: orig=f'[{original_input_index+1}:a]aresample={SAMPLE_RATE},aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo'
     if cfg.center_cancel and not keep_original_vocals and not background_path: pieces.append(orig+',asplit=2[oa][ob]'); pieces.append('[oa]pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1[center]'); pieces.append('[ob][center]sidechaincompress=threshold=0.04:ratio=6:attack=100:release=300[bg]')
-    else: pieces.append(orig+'[bg]')
+    else: pieces.append(orig+',asetnsamples=n=1024[bg]')
     bgvol=cfg.bgm_volume
     if cfg.ducking_enabled:
         ratio={'light':2,'medium':5,'strong':9}.get(cfg.ducking_strength,5); pieces.append(f'[bg]volume={bgvol}[bgv]'); pieces.append(f'[bgv][voice_sc]sidechaincompress=threshold=0.02:ratio={ratio}:attack=20:release=300[duck]'); bg='[duck]'
-    else: pieces.append(f'[bg]volume={bgvol}[bgv]'); bg='[bgv]'
+    else: pieces.append("[voice_sc]anullsink"); pieces.append(f'[bg]volume={bgvol}[bgv]'); bg='[bgv]'
     restore=[]
     ordered=sorted(segments,key=lambda s:int(s.get('start_ms',0))); cursor=0
     for seg in ordered:
         start=int(seg.get('_planned_start_ms',seg['start_ms']))/1000
         end=int(seg.get('_planned_end_ms',seg['end_ms']))/1000
         if cfg.original_in_gaps and start-cursor>=cfg.min_gap_sec: restore.append((cursor,start))
-        if seg.get('keep_original'): restore.append((start,end))
+        if cfg.original_in_gaps and seg.get('keep_original'): restore.append((start,end))
         cursor=max(cursor,end)
     if cfg.original_in_gaps and total_duration and total_duration-cursor>=cfg.min_gap_sec:
         restore.append((cursor,float(total_duration)))
@@ -185,6 +189,9 @@ def build_filter_graph(segments,keep_original_vocals=True,original_input_index=1
         pieces.append(f'{bg}[voice_mix][restore]amix=inputs=3:duration=first:normalize=0[mix]')
     else:
         pieces.append(f'{bg}[voice_mix]amix=inputs=2:duration=first:normalize=0[mix]')
+    # Oversample before limiting to catch inter-sample peaks. Disable automatic makeup gain.
+    pieces[-1] = pieces[-1].removesuffix('[mix]') + (
+        ',aresample=192000,alimiter=limit=0.84:level=0:latency=1,aresample=48000[mix]')
     return ';'.join(pieces)
 def _writable_output(path):
     """Absolute output path, or a timestamped sibling when the target is locked.
@@ -206,13 +213,12 @@ def _voiced(seg):
     clip=seg.get('tts_path')
     try: return bool(clip) and Path(clip).is_file() and Path(clip).stat().st_size>0
     except OSError: return False
-def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals=True,original_wav=ORIGINAL_WAV,config=None,separation_mode='keep_original',burn_subs=False,cover_box=None,cover_mode='solid',cover_color='black',cover_opacity=1.0,subtitle_style=None,subtitle_path='temp/subtitles.ass',work_dir='temp'):
+def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals=True,original_wav=ORIGINAL_WAV,config=None,separation_mode='keep_original',burn_subs=True,cover_box=None,cover_mode='solid',cover_color='black',cover_opacity=1.0,subtitle_style=None,subtitle_path='temp/subtitles.ass',work_dir='temp',preview_id=None):
     """Render the dubbed video: the Khmer voice over the original soundtrack at ``bgm_volume``.
 
     ``separation_mode='keep_original'`` (the default) and the legacy ``'center_cancel'`` label
     both keep the full original track in the graph: the original speech, music and effects are
-    attenuated to ``bgm_volume`` and ducked, never removed. The shipped default is 0.0, a full
-    mute, so only the Khmer voice is heard; the 0.28 reference mix restores the audible bed.
+    attenuated to ``bgm_volume`` and ducked, never removed. Zero explicitly mutes the original.
     Vocal cancellation only happens for ``'center_cancel'`` when ``config.center_cancel`` is
     explicitly enabled.
     """
@@ -224,21 +230,25 @@ def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals
     if not 1<=float(cfg.final_speed)<=1.25: raise ValueError('final_speed must be between 1.0 and 1.25')
     video=os.path.abspath(video_path)
     if not Path(video).is_file(): raise RuntimeError(f"Video file not found: {video_path}")
-    # Work on copies so helper keys never leak into the saved timeline. A row with no
-    # usable speech clip keeps the original audio instead of crashing the render.
-    rows=[dict(s) for s in segments]
-    unvoiced=[s.get('id') for s in rows if not s.get('keep_original') and not _voiced(s)]
-    for s in rows:
-        if not s.get('keep_original') and not _voiced(s): s['keep_original']=True
-    if unvoiced: print(f"[render] WARNING: no speech clip for row(s) {unvoiced}; keeping the original audio there")
-    active=[s for s in rows if not s.get('keep_original')]
+    from .preflight import prepare_render
     video_seconds=probe_duration(video)
-    # Give each clip the free pause before the next phrase before resorting to a speed-up.
-    # A clip that still cannot fit inside the 1.5x cap is reported, never silently rushed.
-    too_fast=plan_render_slots(rows,total_duration=video_seconds)
-    if too_fast:
-        print(f"[render] WARNING: clip(s) {too_fast} need more room than the 1.5x speech cap "
-              "allows; consider shortening the Khmer text for those rows")
+    rows, issues, report = prepare_render(segments, video_seconds, final_speed=cfg.final_speed)
+    begin, stop = 0.0, video_seconds
+    if preview_id is not None:
+        selected = next((row for row in rows if row['id']==preview_id), None)
+        if selected is None:
+            raise ValueError(f"Unknown preview row {preview_id}")
+        begin = max(0, selected.get('_planned_start_ms',selected['start_ms'])/1000-.5)
+        stop = min(video_seconds,selected.get('_planned_end_ms',selected['end_ms'])/1000+.5)
+        rows = [row for row in rows if row['id']==preview_id or (
+            row.get('_planned_start_ms',row['start_ms']) < stop*1000 and
+            row.get('_planned_end_ms',row['end_ms']) > (begin-.5)*1000)]
+        ids = {row['id'] for row in rows}
+        issues = [issue for issue in issues if issue['row_id'] in ids]
+    print(report)
+    if any(issue['severity']=='error' for issue in issues):
+        raise RuntimeError(report)
+    active=[s for s in rows if not s.get('keep_original')]
     # 'center_cancel' is a legacy label from the GUI; it now keeps the full original track unless
     # the destructive cancellation was explicitly opted into through MixConfig.
     mode='keep_original' if separation_mode=='center_cancel' and not cfg.center_cancel else separation_mode
@@ -259,6 +269,11 @@ def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals
                 # stay together even when a row borrows the pause before the next phrase.
                 timed=[dict(s,start_ms=s.get('_planned_start_ms',s['start_ms']),
                              end_ms=s.get('_planned_end_ms',s['end_ms'])) for s in rows]
+                if preview_id is not None:
+                    for row in timed:
+                        for field in ('start_ms','end_ms'):
+                            row[field] -= round(begin*1000)
+                    subtitle_path=work/'preview.ass'
                 ass=make_ass(timed,path=subtitle_path,play_res=(round(1080*w/h),1080),**{k:v for k,v in (subtitle_style or {}).items() if k in allowed})
                 # FFmpeg runs inside work_dir, so the filter only needs a plain file name:
                 # no drive colon, quote or comma to escape, whatever the project path is.
@@ -269,17 +284,43 @@ def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals
             # Output filters (-vf/-af) cannot follow a complex filtergraph, so speed up inside it.
             video_graph+=(';' if video_graph else '')+f"{'[vout]' if video_graph else '[0:v]'}setpts=PTS/{speed}[vspeed]"; vmap='[vspeed]'
             tail.append(f"[mix]{atempo_chain(speed) or 'anull'}[aout]"); amap='[aout]'
+        duration=(stop-begin)/speed
+        tail.append(f"{amap}atrim=start={begin/speed}:end={stop/speed},asetpts=PTS-STARTPTS[bounded]")
+        amap='[bounded]'
         full=';'.join([graph]+([video_graph] if video_graph else [])+tail)
         try: Path(work_dir).mkdir(parents=True,exist_ok=True); (Path(work_dir)/'filter_complex.txt').write_text(full,encoding='utf-8')
         except OSError: pass
         graph_file=work/'graph.txt'; graph_file.write_text(full,encoding='utf-8'); flag=graph_file_flag(FFMPEG)
-        cmd=[FFMPEG,'-y','-hide_banner','-nostdin','-v','error','-i',video,'-i',os.path.abspath(original_wav)]
+        cmd=[FFMPEG,'-y','-hide_banner','-nostdin','-v','error']
+        if preview_id is not None:
+            # Seek the picture before decoding. Audio retains its original ducking timeline.
+            cmd+=['-ss',str(begin),'-t',str(stop-begin)]
+        cmd+=['-i',video,'-i',os.path.abspath(original_wav)]
         if separated: cmd+=['-i',os.path.abspath(separated)]
         for s in active: cmd+=['-i',os.path.abspath(s['tts_path'])]
         cmd+=[flag,str(graph_file)] if flag else ['-filter_complex',full]
         cmd+=['-map',vmap,'-map',amap]
         crf=str({'best':18,'balanced':23,'small':28}.get(cfg.export_quality,23))
-        cmd+=['-c:v','libx264','-crf',crf] if (video_graph or speed!=1) else ['-c:v','copy']
-        cmd+=['-c:a','aac','-b:a','192k',str(out)]
-        run(cmd,cwd=work)
+        cmd+=['-c:v','libx264','-crf',crf] if (video_graph or speed!=1 or preview_id is not None) else ['-c:v','copy']
+        with tempfile.TemporaryDirectory(dir=out.parent,prefix='candidate_') as staging:
+            candidate=Path(staging)/out.name
+            cmd+=['-c:a','aac','-b:a','192k',str(candidate)]
+            run(cmd,cwd=work)
+            verify_candidate(candidate,duration, bool(video_graph or speed!=1 or preview_id is not None))
+            if out.exists():
+                # Preserve earlier exports and any existing backups.
+                out=out.with_name(f'{out.stem}_candidate_{time.time_ns()}{out.suffix}')
+            os.replace(candidate,out)
     return out
+
+def verify_candidate(path, duration, encoded):
+    import json
+    info=json.loads(run([FFPROBE,'-v','error','-show_entries',
+        'stream=codec_type,codec_name,duration:format=duration','-of','json',str(path)]).stdout)
+    streams={s['codec_type']:s for s in info['streams']}
+    for kind,codec in [('audio','aac'),('video','h264' if encoded else None)]:
+        stream=streams.get(kind)
+        if not stream or (codec and stream['codec_name']!=codec):
+            raise RuntimeError(f'Candidate failed {kind} codec check')
+        if abs(float(stream.get('duration',info['format']['duration']))-duration)>.15:
+            raise RuntimeError(f"Candidate {kind} duration {stream.get('duration')}s, expected {duration}s")

@@ -8,7 +8,18 @@ def _wrap_khmer(text, max_chars):
     wrapped = []
     for paragraph in str(text or '').splitlines() or ['']:
         line = ''
-        for word in paragraph.split():
+        import unicodedata
+        words = []
+        for token in paragraph.split():
+            while len(token)>max_chars:
+                cut=max_chars
+                while cut<len(token) and (unicodedata.category(token[cut]).startswith('M') or token[cut-1]=='្'):
+                    cut+=1
+                words.append(token[:cut])
+                token=token[cut:]
+            if token:
+                words.append(token)
+        for word in words:
             if line and len(line) + 1 + len(word) > max_chars:
                 wrapped.append(line)
                 line = word
@@ -27,10 +38,14 @@ def make_ass(timeline, path='temp/subtitles.ass', *, font='Leelawadee UI', font_
     def ts(ms):
         cs=max(0,int(ms)//10); return f'{cs//360000:01d}:{(cs//6000)%60:02d}:{(cs//100)%60:02d}.{cs%100:02d}'
     for s in timeline:
+        if s.get('keep_original'):
+            continue
         text=str(s.get('target_text',''))
         if any('\u1780' <= char <= '\u17ff' for char in text):
             width=max(12,min(32,int((int(play_res[0])-80)/(max(1,int(font_size))*0.8))))
             text=_wrap_khmer(text,width)
+        else:
+            continue
         text=text.replace('{',r'\{').replace('}',r'\}').replace('\n',r'\N')
         lines.append(f"Dialogue: 0,{ts(s['start_ms'])},{ts(s['end_ms'])},Default,,0,0,0,,{text}")
     p.write_text('\n'.join(lines)+'\n',encoding='utf-8-sig'); return p

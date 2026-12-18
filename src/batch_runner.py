@@ -22,7 +22,7 @@ def _load_optional(value,kind):
 
 def _default_episode(ep,output_path,workspace,preset,series,cancel_event=None,align_start_times=False,fill_missed_parts=False,use_read_screen=False,ocr_fps=2.0,ocr_roi=None,auto_cover_from_ocr=False,tts_engine='edge-tts',voice_profile_id=None):
     from .timeline import save_timeline
-    from .transcriber import extract_audio,parse_srt,transcribe_whisper
+    from .transcriber import build_timeline, with_speech_context
     from .translator import translate_segments
     from .tts_engine import synthesize
     from .audio_mixer import MixConfig,extract_original_audio,mix
@@ -30,12 +30,15 @@ def _default_episode(ep,output_path,workspace,preset,series,cancel_event=None,al
     timeline=workspace/'timeline.json'; wav=workspace/'source_16k.wav'
     detected_roi=None
     unload_model()
-    if ep['srt']: segments=parse_srt(ep['srt'])
-    elif use_read_screen:
+    if not ep['srt'] and use_read_screen:
         from .screen_reader import read_screen_subtitles,DEFAULT_ROI
         result=read_screen_subtitles(ep['video'],workspace/'ocr',fps=ocr_fps,roi=ocr_roi or DEFAULT_ROI,default_speaker='M')
         segments=result['segments'];detected_roi=result['detected_roi']
-    else: segments=transcribe_whisper(extract_audio(ep['video'],wav))
+        segments=with_speech_context(ep['video'],segments,wav)
+    else:
+        segments=build_timeline(ep['video'],srt_path=ep['srt'],timeline_path=timeline,work_dir=workspace)
+    from .translator import group_dialogue_segments
+    segments=group_dialogue_segments(segments)
     if align_start_times or fill_missed_parts:
         from .vad_utils import ensure_16k_wav
         ensure_16k_wav(ep['video'],wav)
@@ -60,23 +63,25 @@ def _default_episode(ep,output_path,workspace,preset,series,cancel_event=None,al
         apply_start_time_adjustments(segments,analyze_start_times(segments,wav)); save_timeline(segments,timeline)
     if cancel_event and cancel_event.is_set():raise InterruptedError('Batch cancelled after translation')
     overrides=(series or {}).get('voice_overrides')
-    synthesize(segments,voice_overrides=overrides,tts_engine=tts_engine,voice_profile_id=voice_profile_id)
+    synthesize(segments,strict=True,voice_overrides=overrides,tts_engine=tts_engine,voice_profile_id=voice_profile_id)
     save_timeline(segments,timeline)
     if cancel_event and cancel_event.is_set():raise InterruptedError('Batch cancelled after TTS')
-    cfgdata=(preset or {}).get('mix_config',{})
-    cfg=MixConfig(**{k:v for k,v in cfgdata.items() if k in MixConfig.__dataclass_fields__})
-    style=(preset or {}).get('subtitle_style',{}); cover=dict((preset or {}).get('cover_box',{}))
+    from .app_settings import load_settings, render_options
+    options=render_options(load_settings(),preset)
+    if series and 'separation_mode' in series and 'separation_mode' not in (preset or {}):
+        options['separation_mode']=series['separation_mode']
     if auto_cover_from_ocr:
+        cover=options['cover_box']=dict(options['cover_box'])
+        if options['cover_mode']=='none':
+            options['cover_mode']='solid'
         if detected_roi is None:
             from .screen_reader import detect_subtitle_region,DEFAULT_ROI
             detected_roi=detect_subtitle_region(ep['video'],workspace/'ocr_region')
         cover.update({'enabled':True,'x':detected_roi[0],'y':detected_roi[1],'w':detected_roi[2],'h':detected_roi[3]})
     original=workspace/'original_audio.wav'; extract_original_audio(ep['video'],original)
     unload_model()
-    return mix(ep['video'],segments,output_path,original_wav=original,config=cfg,
-        separation_mode=(series or {}).get('separation_mode','center_cancel'),
-        burn_subs=style.get('burn_subs',False),subtitle_style={k:v for k,v in style.items() if k in {'font','font_size','color','outline','shadow','margin_v'}},
-        cover_box=cover,cover_mode=cover.get('mode','solid'),cover_color=cover.get('color','black'),cover_opacity=cover.get('opacity',1),subtitle_path=workspace/'subtitles.ass')
+    return mix(ep['video'],segments,output_path,original_wav=original,work_dir=workspace,
+               subtitle_path=workspace/'subtitles.ass',**options)
 
 def run_batch(input_dir,output_dir='output/batch',preset=None,series_profile=None,skip_existing=True,max_retries=2,cancel_event:threading.Event|None=None,on_episode_status:Callable|None=None,on_log:Callable|None=None,*,temp_root='temp/batch',pipeline_runner=None,align_start_times=False,fill_missed_parts=False,use_read_screen=False,ocr_fps=2.0,ocr_roi=None,auto_cover_from_ocr=False,tts_engine='edge-tts',voice_profile_id=None):
     """Process folder episodes sequentially; returns structured per-file results."""

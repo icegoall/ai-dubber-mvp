@@ -146,7 +146,7 @@ class MainWindow(TabsMixin, QMainWindow):
         self.refresh_context_pill()
         self.load_btn.clicked.connect(self.choose_video); self.srt_btn.clicked.connect(self.choose_srt); self.read_screen_btn.clicked.connect(self.open_read_screen); self.output_btn.clicked.connect(self.open_output); self.apply_voice.clicked.connect(self.apply_all_voice); self.add_btn.clicked.connect(self.add_row); self.del_btn.clicked.connect(self.delete_row); self.reload_btn.clicked.connect(self.reload)
         self.settings_btn.clicked.connect(self.open_settings)
-        self.save_project_btn.clicked.connect(self.save_project_dialog); self.open_project_btn.clicked.connect(self.open_project_dialog); self.preflight_btn.clicked.connect(self.show_preflight)
+        self.save_project_btn.clicked.connect(self.save_project_dialog); self.open_project_btn.clicked.connect(self.open_project_dialog); self.preflight_btn.clicked.connect(lambda: self.start_job("check"))
         self.series_btn.clicked.connect(self.open_series_dialog); self.batch_btn.clicked.connect(self.open_batch_dialog); self.active_series.currentIndexChanged.connect(self.mark_dirty)
         self.preset_apply.clicked.connect(self.apply_selected_preset); self.preset_save.clicked.connect(self.save_preset_dialog); self.preset_delete.clicked.connect(self.delete_selected_preset); self.preset_manage.clicked.connect(self.open_preset_manager)
         self.merge_btn.clicked.connect(self.merge_selected); self.split_btn.clicked.connect(self.split_selected); self.find_btn.clicked.connect(self.show_find_replace); self.undo_btn.clicked.connect(self.undo); self.redo_btn.clicked.connect(self.redo)
@@ -555,13 +555,13 @@ class MainWindow(TabsMixin, QMainWindow):
         av.addSpacing(2)
         av.addWidget(section_label("AUDIO MIX"))
         self.separation = QComboBox()
-        self.separation.addItem("Center-Channel", "center_cancel")
+        self.separation.addItem("Keep original quietly under Khmer", "center_cancel")
         self.separation.addItem("Demucs BGM+SFX", "demucs_bgm")
         self.separation.addItem("Demucs SFX Only", "demucs_sfx_only")
         self.separation.setCurrentIndex(max(0, self.separation.findData(DEFAULT_SEPARATION_MODE)))
         add_field(av, "Audio separation", self.separation)
         self.demucs_status = QLabel(
-            "Demucs detected" if demucs_available() else "Demucs unavailable — Center-Channel fallback"
+            "Demucs detected" if demucs_available() else "Demucs unavailable — keeping original audio"
         )
         self.demucs_status.setObjectName("fieldHint")
         self.demucs_status.setWordWrap(True)
@@ -570,7 +570,7 @@ class MainWindow(TabsMixin, QMainWindow):
         self.keep_vocals.setChecked(DEFAULT_KEEP_ORIGINAL_VOCALS)
         av.addWidget(self.keep_vocals)
         self.bgm_slider, self.bgm_value = self._volume_slider(
-            av, "BGM volume", round(mix_defaults.bgm_volume * 100), 0, 150, lambda v: v / 100
+            av, "Original volume", round(mix_defaults.bgm_volume * 100), 0, 150, lambda v: v / 100
         )
         self.voice_slider, self.voice_value = self._volume_slider(
             av, "Voice volume", round(mix_defaults.voice_volume * 100), 0, 200, lambda v: v / 100
@@ -584,6 +584,9 @@ class MainWindow(TabsMixin, QMainWindow):
         add_field(av, "Ducking strength", self.duck_strength)
         self.original_gaps = QCheckBox("Original Sound in Gaps")
         av.addWidget(self.original_gaps)
+        preview_button = QPushButton("Preview selected row")
+        preview_button.clicked.connect(self.preview_row)
+        av.addWidget(preview_button)
         self.min_gap = QDoubleSpinBox()
         self.min_gap.setRange(.5, 10)
         self.min_gap.setSingleStep(.25)
@@ -591,7 +594,7 @@ class MainWindow(TabsMixin, QMainWindow):
         self.min_gap.setValue(1.5)
         self.min_gap.setToolTip("Only restore source audio in silent dialogue gaps at least this long.")
         self.max_tts_speed = QDoubleSpinBox()
-        self.max_tts_speed.setRange(1.0, 3.0)
+        self.max_tts_speed.setRange(1.0, 1.5)
         self.max_tts_speed.setSingleStep(.05)
         self.max_tts_speed.setDecimals(2)
         self.max_tts_speed.setValue(1.5)
@@ -1241,6 +1244,9 @@ class MainWindow(TabsMixin, QMainWindow):
         for row,seg in enumerate(self.segments):
             for col,key in ((0,"id"),(1,"start_ms"),(2,"end_ms"),(4,"source_text"),(5,"target_text")):
                 item=QTableWidgetItem(str(seg.get(key,""))); item.setFlags(item.flags() & ~Qt.ItemIsEditable if col==0 else item.flags())
+                if col==0 and seg.get("source_kind"):
+                    item.setText(f"{seg['id']}\n{seg['source_kind'].upper()}")
+                    item.setToolTip(seg.get("asr_text") or seg["source_kind"].upper())
                 if col==4:
                     font=QFont("Microsoft YaHei UI"); font.setPixelSize(15); item.setFont(font)
                 elif col==5:
@@ -1365,10 +1371,13 @@ class MainWindow(TabsMixin, QMainWindow):
     def run_preflight(self):
         self.preflight_issues=check_ready_to_render(self.segments,self.video_path,max_tts_speed=self.max_tts_speed.value()); self.populate_table(); return self.preflight_issues
     def show_preflight(self):
-        issues=self.run_preflight(); dlg=QDialog(self); dlg.setWindowTitle("Ready to Render Checklist"); dlg.resize(680,480)
+        from src.preflight import source_counts
+        issues=self.preflight_issues
+        dlg=QDialog(self); dlg.setWindowTitle("Ready to Render Checklist"); dlg.resize(680,480)
         layout=QVBoxLayout(dlg); layout.setContentsMargins(20,18,20,18); layout.setSpacing(10)
         title=QLabel("Render Readiness"); title.setObjectName("brandTitle")
         layout.addWidget(title)
+        layout.addWidget(QLabel(source_counts(self.segments)))
         if issues:
             summary=QLabel(f"{len(issues)} item(s) need attention before rendering. Click an item to jump to its row.")
         else:
@@ -1457,8 +1466,8 @@ class MainWindow(TabsMixin, QMainWindow):
         if not self.video_path:return
         profile=load_series(self.active_series.currentData(),ROOT/'series') if self.active_series.currentData() else None
         ReadScreenDialog(self,self.video_path,ROOT/'temp/ocr',profile).exec()
-    def apply_screen_result(self,result,roi,auto_cover=True):
-        self.segments=[dict(s) for s in result.get('segments',[])]; self.populate_table(); self.save_edits()
+    def apply_screen_result(self,result,roi,auto_cover=False):
+        self.segments=self.workspace.retarget([dict(s) for s in result.get('segments',[])]); self.populate_table(); self.save_edits()
         if auto_cover:
             self.cover_enabled.setChecked(True)
             for key,value in zip(('x','y','w','h'),roi):self.box_sliders[key].setValue(max(0,min(100,round(float(value)*100))))
@@ -1516,7 +1525,14 @@ class MainWindow(TabsMixin, QMainWindow):
     def regen_row(self,row):
         if row>=len(self.segments):return
         self.start_job("regen", segments=[self.segments[row]])
-    def start_job(self,action,segments=None):
+    def preview_row(self):
+        row = self.table.currentRow()
+        if 0 <= row < len(self.segments):
+            self.start_job("render", preview_id=self.segments[row]["id"])
+        else:
+            QMessageBox.information(self,"Preview","Select a subtitle row first.")
+
+    def start_job(self,action,segments=None,preview_id=None):
         if self.worker_handle:return
         if action in ("transcribe","run_all","render") and not self.video_path:
             if action=="run_all":QMessageBox.critical(self,"Auto-Dub unavailable","Load a video before running Auto-Dub All (1→4).")
@@ -1527,16 +1543,20 @@ class MainWindow(TabsMixin, QMainWindow):
             # QMediaPlayer can retain a handle to a row clip opened by Play. Release it
             # before TTS replaces that clip; Windows otherwise rejects the rename.
             self.player.stop(); self.player.setSource(QUrl()); self.play_btn.setText("Play"); self.play_btn.setIcon(icon("play", "#FFFFFF", 14)); self.source_btn.setText("Original Video"); self._show_video_placeholder()
-        # The widgets carry the user's live choice; mix_config_from_settings only supplies the
-        # reference fallback for anything that has no widget. Values are the same object shape
-        # the worker receives, so Auto-Dub All and Render MP4 cannot drift apart.
-        cfg=mix_config_from_settings(self.settings,bgm_volume=self.bgm_slider.value()/100,voice_volume=self.voice_slider.value()/100,ducking_enabled=self.ducking.isChecked(),ducking_strength=self.duck_strength.currentText().lower(),original_in_gaps=self.original_gaps.isChecked(),min_gap_sec=self.min_gap.value(),export_quality=self.quality.currentText().lower(),final_speed=float(self.final_speed.currentText().rstrip('x')))
-        box={'enabled':self.cover_enabled.isChecked(),**{k:self.box_sliders[k].value()/100 for k in ('x','y','w','h')}}
-        style=subtitle_style_from_settings(self.settings,font=self.subtitle_font.currentText(),font_size=self.font_size.value(),color=self.text_color,outline=self.outline.value(),margin_v=self.margin_slider.value())
+        from src.app_settings import render_options
+        options = render_options(self.settings, self._project_data())
+        options["mix_config"] = options.pop("config")
+        options["keep_original"] = options.pop("keep_original_vocals")
         dest=self.output_path()
+        if preview_id is not None:
+            dest=Path(self.workspace.rel)/"preview.mp4"
         profile=load_series(self.active_series.currentData(),ROOT/'series') if self.active_series.currentData() and action in ('translate','tts','run_all','regen') else None
         selection=self.voice.currentData();profile_id=selection if selection not in ('M','F') else None
-        worker=WorkerHandle(action,video=self.video_path,srt=self.srt_path,voice=selection,segments=segments or self.segments,keep_original=self.keep_vocals.isChecked(),mix_config=cfg,separation_mode=self.separation.currentData(),burn_subs=self.burn_subs.isChecked(),subtitle_style=style,cover_box=box,cover_mode=self.cover_mode.currentData(),cover_color=self.cover_color,cover_opacity=self.opacity_slider.value()/100,output_path=str(dest),series_profile=profile,tts_engine=self.tts_engine.currentData(),voice_profile_id=profile_id,work_dir=self.workspace.rel,timeline_path=str(self.workspace.timeline))
+        worker=WorkerHandle(action, preview_id=preview_id, max_tts_speed=self.max_tts_speed.value(),
+            video=self.video_path, srt=self.srt_path, voice=selection, segments=segments or self.segments,
+            output_path=str(dest), series_profile=profile, tts_engine=self.tts_engine.currentData(),
+            voice_profile_id=profile_id, work_dir=self.workspace.rel, timeline_path=str(self.workspace.timeline),
+            **options)
         self.worker_handle=worker
         # Every connection below must target a bound method of this QObject. A lambda has no
         # receiver context, so Qt cannot tell which thread owns it and falls back to a direct
@@ -1552,6 +1572,10 @@ class MainWindow(TabsMixin, QMainWindow):
         for button in [self.load_btn,self.srt_btn,self.read_screen_btn,self.settings_btn,self.output_btn,*self.step_buttons,self.apply_voice,self.add_btn,self.del_btn,self.reload_btn]:button.setDisabled(busy)
         self.table.setDisabled(busy)
     def job_finished(self,action,result):
+        if action=="check":
+            self.preflight_issues=result["issues"]
+            self.populate_table()
+            self.show_preflight()
         if isinstance(result,list): self.segments=result; self.populate_table(); save_timeline(self.segments,TIMELINE)
         elif action=="run_all":
             self.load_segments(); self._history_state=json.loads(json.dumps(self.segments))

@@ -100,17 +100,49 @@ class RenderPipelineTests(unittest.TestCase):
                 _, duration = self.assert_valid_mp4(out)
                 self.assertLess(duration, 3.5)  # 4 s source played 1.25x faster
 
-    def test_rows_without_speech_keep_original_audio_and_do_not_crash(self):
+    def test_missing_required_speech_blocks_render(self):
         rows = self.rows() + [
             {"id": 3, "start_ms": 3600, "end_ms": 3900, "speaker": "M", "source_text": "x", "target_text": "", "tts_path": "temp/missing.mp3"},
             {"id": 4, "start_ms": -50, "end_ms": 200, "speaker": "M", "source_text": "x", "target_text": "x", "tts_path": ""},
         ]
         original_rows = json.loads(json.dumps(rows))
-        self.assert_valid_mp4(audio_mixer.mix(self.video, rows, self.dir / "partial.mp4", original_wav=self.original))
+        with self.assertRaisesRegex(RuntimeError,"Row 3"):
+            audio_mixer.mix(self.video, rows, self.dir / "partial.mp4", original_wav=self.original)
         self.assertEqual(rows, original_rows, "mix() must not add helper keys to the caller's timeline")
         for case in ([], [dict(rows[0], tts_path="")]):
             with self.subTest(rows=len(case)):
-                self.assert_valid_mp4(audio_mixer.mix(self.video, case, self.dir / f"none_{len(case)}.mp4", original_wav=self.original))
+                with self.assertRaises(RuntimeError):
+                    audio_mixer.mix(self.video, case, self.dir / "none.mp4", original_wav=self.original)
+
+    def test_source_level_at_both_ends_and_peak_under_loud_speech(self):
+        from array import array
+        import math
+
+        def samples(path, start, length):
+            raw = subprocess.check_output([FFMPEG, "-v", "error", "-ss", str(start),
+                "-i", str(path), "-t", str(length), "-ar", "192000",
+                "-ac", "2", "-f", "f32le", "-"])
+            return array("f", raw)[::2]
+
+        def rms(values):
+            return math.sqrt(sum(x*x for x in values) / len(values))
+
+        ff("-f", "lavfi", "-i", "sine=frequency=880:duration=0.6", "-af", "volume=6", self.clip)
+        out = audio_mixer.mix(self.video, self.rows(), self.dir / "loud.mp4", original_wav=self.original)
+        for start in (.02, 3.7):
+            self.assertAlmostEqual(rms(samples(out, start, .2)) /
+                                   rms(samples(self.original, start, .2)), .28, delta=.015)
+        self.assertLess(max(map(abs, samples(out, .3, .6))), 1)
+        self.assertGreater(max(map(abs, samples(out, .3, .6))), .6)
+
+    def test_preview_uses_planned_range_and_preserves_existing_output(self):
+        target = self.dir / "existing.mp4"
+        target.write_bytes(b"existing")
+        preview = audio_mixer.mix(self.video, self.rows(), target, original_wav=self.original,
+                                  preview_id=2, config=MixConfig(ducking_enabled=False))
+        self.assertEqual(target.read_bytes(), b"existing")
+        self.assert_valid_mp4(preview)
+        self.assertAlmostEqual(audio_mixer.probe_duration(preview), 2.5, delta=.08)
 
     def test_locked_output_falls_back_to_a_timestamped_name(self):
         if os.name != "nt":

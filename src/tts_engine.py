@@ -28,16 +28,16 @@ async def _generate_gemini_tts(text,voice,style,destination):
     response=await client.post(url,headers={'x-goog-api-key':settings.gemini_api_key,'Content-Type':'application/json'},json=body)
     if response.status_code==200:break
     if response.status_code==429 and 'requests per day' in response.text.lower():
-     raise RuntimeError(f'Gemini TTS daily quota reached; use Edge-TTS or retry after the quota resets: {response.text[:300]}')
+     raise RuntimeError(f'Gemini TTS daily quota reached; use Edge-TTS or retry after the quota resets: {response.text.replace(settings.gemini_api_key, "[redacted]")[:300]}')
     if response.status_code not in (429,500,502,503,504) or attempt==4:
-     raise RuntimeError(f'Gemini TTS API HTTP {response.status_code}: {response.text[:500]}')
+     raise RuntimeError(f'Gemini TTS API HTTP {response.status_code}: {response.text.replace(settings.gemini_api_key, "[redacted]")[:300]}')
     wait=response.headers.get('Retry-After')
     try:delay=min(60.0,max(1.0,float(wait))) if wait else min(30.0,2.0**attempt)
     except ValueError:delay=min(30.0,2.0**attempt)
     print(f'[tts] Gemini TTS rate limit/transient error; retrying in {delay:g}s ({attempt+1}/4)')
     await asyncio.sleep(delay)
    except httpx.RequestError as exc:
-    if attempt==4:raise RuntimeError(f'Gemini TTS network request failed: {exc}') from exc
+    if attempt==4:raise RuntimeError(f'Gemini TTS network request failed: {type(exc).__name__}') from None
     delay=min(30.0,2.0**attempt);print(f'[tts] Gemini TTS network error; retrying in {delay:g}s ({attempt+1}/4)');await asyncio.sleep(delay)
  payload=response.json();encoded=(payload.get('output_audio') or {}).get('data')
  if not encoded:
@@ -60,7 +60,12 @@ def _profile_for(segment,voice_overrides,voice_profile_id=None):
  return profiles.get(profile_id),override
 async def _synthesize_one(segment,semaphore,voice_overrides=None,tts_engine='edge-tts',voice_profile_id=None):
  if segment.get('keep_original'):return False
- text=(segment.get('target_text') or segment.get('source_text') or '').strip()
+ from .translator import is_standalone_interjection, is_numeric_noise
+ source=segment.get('source_text') or ''
+ if is_standalone_interjection(source) or is_numeric_noise(source):
+  segment.update(keep_original=True,target_text='')
+  return False
+ text=(segment.get('target_text') or '').strip()
  if not text:return False
  profile,override=_profile_for(segment,voice_overrides,voice_profile_id)
  out_path=Path(segment['tts_path']);out_path.parent.mkdir(parents=True,exist_ok=True)
@@ -132,7 +137,7 @@ async def _run(segments,concurrency,voice_overrides=None,tts_engine='edge-tts',v
   if not isinstance(r,BaseException):s.pop('tts_error',None)
  if failed:
   ids=[s.get('id') for s,_ in failed]
-  print(f'[tts] WARNING: {len(failed)} row(s) could not be spoken and will keep the original audio: {ids}')
+  print(f'[tts] WARNING: {len(failed)} row(s) could not be spoken and need review: {ids}')
   print(f'[tts] First error: {failed[0][1]}')
   if strict:
    preview=', '.join(str(s.get('id')) for s,_ in failed[:20])

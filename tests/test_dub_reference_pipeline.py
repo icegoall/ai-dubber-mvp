@@ -119,9 +119,9 @@ class CaptionNoiseTests(unittest.TestCase):
 
     def test_missing_ocr_backend_degrades_to_whisper(self):
         """read_captions returns [] rather than raising when OCR is unavailable."""
-        if transcriber.ocr_backend_available() if hasattr(transcriber, "ocr_backend_available") else True:
-            self.skipTest("OCR backend present; the unavailable path is not exercised")
-        self.assertEqual(transcriber.read_captions("nope.mp4", "temp"), [])
+        from unittest.mock import patch
+        with patch("src.screen_reader.ocr_backend_name", return_value="unavailable"):
+            self.assertEqual(transcriber.read_captions("nope.mp4", "temp"), [])
 
 
 class SlotPlannerTests(unittest.TestCase):
@@ -265,11 +265,26 @@ class SubtitleStyleTests(unittest.TestCase):
 
 
 class MixSettingTests(unittest.TestCase):
-    """The shipped default mutes the original (0.0); 0.28 is the previously promoted reference mix."""
+    """Reference gain and explicit mute."""
+
+    def test_report_counts_mixed_sources_and_excludes_filler_speech(self):
+        from src.preflight import prepare_render
+        from src.transcriber import merge_caption_and_asr_sources
+        caption = dict(id=1, start_ms=0, end_ms=700, source_text="兄弟们")
+        speech = [dict(caption, source_text="兄弟們"),
+                  dict(id=2, start_ms=2000, end_ms=3000, source_text="开饭啦")]
+        merged = merge_caption_and_asr_sources([caption], speech)
+        self.assertEqual([r["source_kind"] for r in merged], ["ocr", "asr"])
+        self.assertEqual(merged[0]["asr_text"], "兄弟們")
+        merged.append(dict(caption, id=3, source_kind="srt", source_text="呃"))
+        rows, issues, report = prepare_render(merged, 4)
+        self.assertIn("OCR 1 · ASR 1 · SRT 1", report)
+        self.assertTrue(rows[-1]["keep_original"])
+        self.assertEqual({i["row_id"] for i in issues}, {1, 2})
 
     def test_defaults_match_the_shipped_mix(self):
         cfg = MixConfig()
-        self.assertEqual(cfg.bgm_volume, 0.0, "the app ships with the original soundtrack muted")
+        self.assertEqual(cfg.bgm_volume, 0.28)
         self.assertEqual(cfg.voice_volume, 1.8)
         self.assertTrue(cfg.ducking_enabled)
         self.assertEqual(cfg.ducking_strength, "strong")
@@ -279,8 +294,8 @@ class MixSettingTests(unittest.TestCase):
         rows = [{"id": 1, "start_ms": 0, "end_ms": 1000, "speaker": "M",
                  "tts_path": "temp/seg_0001.mp3", "_speed_factor": 1.0}]
         muted = audio_mixer.build_filter_graph(rows, keep_original_vocals=True,
-                                              config=MixConfig(), total_duration=5.0)
-        # The shipped default is a full mute, so the original is silenced rather than removed:
+                                              config=MixConfig(bgm_volume=0.0), total_duration=5.0)
+        # An explicit zero is a full mute, so the original is silenced rather than removed:
         # its input still feeds the graph, but at 0.0 and with no restore gate.
         self.assertIn("volume=0.0[bgv]", muted)
         self.assertNotIn("[restore]", muted)
@@ -314,7 +329,7 @@ class MixSettingTests(unittest.TestCase):
         self.assertNotIn("amix=inputs=3", muted)
         loud = audio_mixer.build_filter_graph(rows, keep_original_vocals=True,
                                              config=MixConfig(bgm_volume=0.28), total_duration=10.0)
-        self.assertIn("[restore]", loud, "an audible original still restores keep_original rows")
+        self.assertNotIn("[restore]", loud)
         self.assertIs(MixConfig(bgm_volume=0.0).original_muted, True)
         self.assertIs(MixConfig(bgm_volume=0.28).original_muted, False)
 
