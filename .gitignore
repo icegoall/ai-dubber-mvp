@@ -1,0 +1,49 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+/config/settings.json
+
+# Working media, timelines, caches, and render outputs
+/input/
+/output/
+/temp/
+
+# Build and installer output
+/dist/
+/build/
+/installer_out/
+
+# Python environments and caches
+/.venv/
+/venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# These release and documentation files are intentionally kept in Git.
+!assets/icon.ico
+!assets/icon.png
+!installer.iss
+!AIDubberStudio.spec
+!README.md
+!PROJECT.md
+
+# Logs (may contain local paths and tracebacks)
+/logs/
+*.log
+
+# Local project scratch files
+*.dubproj.json
+*.dubproj
+
+# IDE / tooling metadata
+.codeartsdoer/
+.vscode/
+.security/
+
+# Media and model artifacts if they ever land outside the ignored dirs
+*.wav
+*.mp4
+*.mp3
+*.onnx
