@@ -83,6 +83,17 @@ class TranslationQuotaExhausted(RuntimeError):
     """Gemini refused a call because the API quota is exhausted (HTTP 429)."""
 
 
+class _RetryableGeminiError(RuntimeError):
+    def __init__(self, message: str, *, quota: bool = False, retry_after: float | None = None):
+        super().__init__(message)
+        self.quota = quota
+        self.retry_after = retry_after
+
+
+class _InvalidTranslationResponse(RuntimeError):
+    """A response that may be easier for Gemini to produce one row at a time."""
+
+
 _QUOTA_MARKERS = ("resource_exhausted", "resource exhausted", "quota", "429")
 
 
@@ -400,7 +411,7 @@ def _post_with_retry(
     base_url: str | None = None,
     model: str = MODEL,
 ) -> dict[str, Any]:
-    """Call Gemini generateContent, retrying transient HTTP/network failures."""
+    """Call Gemini with bounded retries for transport and interaction failures."""
     settings = load_settings()
     key = api_key if api_key is not None else settings.gemini_api_key
     if not key:
@@ -418,6 +429,7 @@ def _post_with_retry(
     while attempt < limit:
         attempt += 1
         wait_hint = None
+        quota_blocked = False
         try:
             request_payload = payload
             if use_interactions:
@@ -466,24 +478,26 @@ def _post_with_retry(
                     started = time.monotonic()
                     last_notice = started
                     while result.get("status") not in {"completed", "failed", "incomplete"}:
-                        if not interaction_id or time.monotonic() - started > 600:
-                            raise RuntimeError("Gemini translation interaction timed out after 10 minutes.")
+                        if not interaction_id:
+                            raise RuntimeError("Gemini translation interaction has no ID to poll.")
+                        if time.monotonic() - started > 600:
+                            raise _RetryableGeminiError("Gemini translation interaction timed out after 10 minutes.")
                         time.sleep(5)
                         result_response = client.get(
                             f"{api_base}/interactions/{interaction_id}", headers=headers
                         )
                         if result_response.status_code != 200:
-                            if (result_response.status_code == 429
-                                    or is_quota_error(result_response.text)):
-                                raise TranslationQuotaExhausted(
-                                    f"Gemini interaction poll hit HTTP "
-                                    f"{result_response.status_code}: "
-                                    f"{result_response.text.replace(key, '[redacted]')[:200]}"
-                                )
-                            raise RuntimeError(
-                                f"Gemini interaction poll HTTP {result_response.status_code}: "
+                            status = result_response.status_code
+                            message = (
+                                f"Gemini interaction poll HTTP {status}: "
                                 f"{result_response.text.replace(key, '[redacted]')[:300]}"
                             )
+                            quota = status == 429 or is_quota_error(result_response.text)
+                            if quota or 500 <= status < 600:
+                                raise _RetryableGeminiError(
+                                    message, quota=quota, retry_after=_retry_delay_seconds(result_response)
+                                )
+                            raise RuntimeError(message)
                         result = result_response.json()
                         if time.monotonic() - last_notice >= 30:
                             print(
@@ -492,10 +506,15 @@ def _post_with_retry(
                             )
                             last_notice = time.monotonic()
                     if result.get("status") != "completed":
-                        raise RuntimeError(
+                        errors = str(result.get("errors", []))
+                        message = (
                             f"Gemini translation interaction ended with status "
-                            f"{result.get('status')}: {str(result.get('errors', [])).replace(key, '[redacted]')}"
+                            f"{result.get('status')}: {errors.replace(key, '[redacted]')}"
                         )
+                        quota = is_quota_error(errors)
+                        if quota or any(marker in errors.lower() for marker in ("unavailable", "high demand")):
+                            raise _RetryableGeminiError(message, quota=quota)
+                        raise RuntimeError(message)
                     text = "\n".join(
                         str(block.get("text", ""))
                         for step in result.get("steps", [])
@@ -522,6 +541,12 @@ def _post_with_retry(
                 raise RuntimeError(
                     f"Gemini API HTTP {response.status_code}: {response.text.replace(key, '[redacted]')[:300]}"
                 )
+        except _RetryableGeminiError as exc:
+            last_error = exc
+            if exc.quota:
+                quota_blocked = True
+                limit = max(limit, QUOTA_ATTEMPTS)
+            wait_hint = exc.retry_after
         except httpx.RequestError as exc:
             last_error = RuntimeError(str(exc).replace(key, '[redacted]'))
         if attempt >= limit:
@@ -536,7 +561,10 @@ def _post_with_retry(
             f"Gemini translation failed after {attempt} attempts because the API quota is "
             f"exhausted (RESOURCE_EXHAUSTED / HTTP 429): {last_error}"
         )
-    raise RuntimeError(f"Gemini API failed after {attempt} attempts: {last_error}")
+    raise RuntimeError(
+        f"Gemini API failed after {attempt} attempts: {last_error}. "
+        "Retry Translate to resume from the checkpoint, or choose another Gemini model in Settings."
+    )
 
 
 def _extract_text(response: dict[str, Any]) -> str:
@@ -630,7 +658,8 @@ def _translate_batch(
     raw = _extract_text(response)
     data = _extract_json_array(raw)
     if data is None:
-        raise RuntimeError(f"Could not parse Gemini translation JSON response:\n{raw[:500]}")
+        detail = raw.replace(api_key, "[redacted]") if api_key else raw
+        raise _InvalidTranslationResponse(f"Could not parse Gemini translation JSON response:\n{detail[:500]}")
     updated = _apply_translations(batch, data)
     for segment in batch:
         segment["target_text"] = normalize_khmer_text(
@@ -719,7 +748,7 @@ def translate_segments(
                     fresh |= _translate_batch(client, batch, series_profile, model, **call)
                 except TranslationQuotaExhausted:
                     raise
-                except RuntimeError:
+                except _InvalidTranslationResponse:
                     # Last resort: translate line by line so one bad row cannot
                     # discard the rest of a batch.
                     for segment in batch:
@@ -743,7 +772,7 @@ def translate_segments(
                         )
                     except TranslationQuotaExhausted:
                         raise
-                    except RuntimeError as exc:
+                    except _InvalidTranslationResponse as exc:
                         print(f"[translator] Retry batch failed: {exc}")
                 _store_checkpoint(checkpoint_path, segments)
 
@@ -776,6 +805,9 @@ def translate_segments(
                 f"Finished rows were saved to {checkpoint_path or 'the timeline'}; "
                 f"run translation again later to resume. Underlying error: {exc}"
             ) from exc
+        except RuntimeError:
+            _store_checkpoint(checkpoint_path, segments)
+            raise
     finally:
         if owns_client:
             client.close()

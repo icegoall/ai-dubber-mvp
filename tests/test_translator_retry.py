@@ -4,8 +4,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
+
+import httpx
 
 from src import translator
 from src.app_settings import AppSettings
@@ -48,6 +52,92 @@ def _rows(*ids):
 
 
 class TranslatorRetryTests(unittest.TestCase):
+    def test_interaction_overload_retries_then_translates(self):
+        client = mock.Mock()
+        client.post.side_effect = [self.interaction(status="in_progress", id=i) for i in ("a", "b")]
+        client.get.side_effect = [self.overload(), self.completed((1, KHMER_1))]
+        with mock.patch.object(translator.time, "sleep") as sleep:
+            result = self.translate_interactions(client, _rows(1))
+        self.assertEqual(result[0]["target_text"], KHMER_1)
+        self.assertEqual(client.post.call_count, 2)
+        self.assertEqual(client.get.call_count, 2)
+        sleep.assert_any_call(1.0)
+
+    def test_persistent_overload_keeps_checkpoint_and_stops_at_retry_limit(self):
+        client = mock.Mock()
+        client.post.side_effect = [self.completed((1, KHMER_1))] + [
+            self.overload() for _ in range(translator.MAX_ATTEMPTS)
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / "checkpoint.json"
+            with mock.patch.object(translator.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, r"4 attempts.*UNAVAILABLE.*resume"):
+                    self.translate_interactions(client, _rows(1, 2), checkpoint_path=checkpoint, batch_size=1)
+            self.assertEqual(client.post.call_count, 1 + translator.MAX_ATTEMPTS)
+            self.assertEqual(list(json.loads(checkpoint.read_text(encoding="utf-8"))["rows"]), ["1"])
+            client.post.side_effect = [self.completed((2, KHMER_2))]
+            rows = self.translate_interactions(client, _rows(1, 2), checkpoint_path=checkpoint)
+            self.assertEqual([row["target_text"] for row in rows], [KHMER_1, KHMER_2])
+
+    def test_poll_quota_preserves_resume_error(self):
+        client = mock.Mock()
+        client.post.return_value = self.interaction(status="in_progress", id="job")
+        client.get.return_value = httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED"}})
+        with mock.patch.object(translator.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "RESOURCE_EXHAUSTED.*ids: .*run translation again later") as caught:
+                self.translate_interactions(client, _rows(1))
+        self.assertIsInstance(caught.exception.__cause__, translator.TranslationQuotaExhausted)
+        self.assertEqual(client.post.call_count, translator.QUOTA_ATTEMPTS)
+
+    def test_poll_service_error_and_timeout_are_retried(self):
+        for poll_error in (httpx.Response(503, text="overloaded"), None):
+            with self.subTest(poll_error=poll_error):
+                client = mock.Mock()
+                client.post.side_effect = [self.interaction(status="in_progress", id="job"),
+                                           self.completed((1, KHMER_1))]
+                client.get.return_value = poll_error
+                timestamps = [0, 601, 601] if poll_error is None else [0, 1, 2]
+                with mock.patch.object(translator.time, "sleep"), \
+                     mock.patch.object(translator.time, "monotonic", side_effect=timestamps):
+                    rows = self.translate_interactions(client, _rows(1))
+                self.assertEqual(rows[0]["target_text"], KHMER_1)
+                self.assertEqual(client.post.call_count, 2)
+
+    def test_single_row_fallback_retries_overload(self):
+        client = mock.Mock()
+        client.post.side_effect = [self.completed(text="malformed JSON"), self.overload(),
+                                   self.completed((1, KHMER_1)), self.completed((2, KHMER_2))]
+        with mock.patch.object(translator.time, "sleep"):
+            rows = self.translate_interactions(client, _rows(1, 2))
+        self.assertEqual([r["target_text"] for r in rows], [KHMER_1, KHMER_2])
+        self.assertEqual(client.post.call_count, 4)
+
+    def test_hard_poll_error_fails_without_resubmitting(self):
+        client = mock.Mock()
+        client.post.return_value = self.interaction(status="in_progress", id="job")
+        client.get.return_value = httpx.Response(403, text="denied offline-test-key")
+        with mock.patch.object(translator.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, r"HTTP 403.*\[redacted\]"):
+                self.translate_interactions(client, _rows(1, 2))
+        self.assertEqual(client.post.call_count, 1)
+
+    @staticmethod
+    def interaction(**body):
+        return httpx.Response(200, json=body)
+
+    def overload(self):
+        return self.interaction(status="failed", errors=[{"code": "UNAVAILABLE", "message": "High demand"}])
+
+    def completed(self, *pairs, text=None):
+        return self.interaction(status="completed", steps=[{"type": "model_output", "content": [
+            {"type": "text", "text": text if text is not None else _answer(*pairs)}
+        ]}])
+
+    @staticmethod
+    def translate_interactions(client, rows, checkpoint_path=None, **options):
+        return translator.translate_segments(rows, model="gemini-3.8-flash", api_key="offline-test-key",
+                                             client=client, checkpoint_path=checkpoint_path, **options)
+
     def test_quota_preserves_completed_rows_and_resumes_only_missing_ids(self):
         import tempfile
         from pathlib import Path
