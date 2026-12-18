@@ -114,6 +114,56 @@ class RenderPipelineTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     audio_mixer.mix(self.video, case, self.dir / "none.mp4", original_wav=self.original)
 
+    def test_fixed_export_uses_only_the_stem_and_positions_khmer_inside_blur(self):
+        from array import array
+        from math import cos, pi, sin
+        from src.app_settings import AppSettings, render_options
+
+        background = self.dir / "background.wav"
+        ff("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4", background)
+        # Legacy projects may request no cover and a return to original audio in gaps.
+        options = render_options(AppSettings(), {
+            "keep_original_vocals": True, "separation_mode": "center_cancel",
+            "mix_config": {"original_in_gaps": True},
+            "subtitle_style": {"burn_subs": False}, "cover_box": {"enabled": False},
+        })
+        self.assertTrue(options["burn_subs"])
+        self.assertEqual(options["cover_mode"], "blur")
+        self.assertFalse(options["config"].original_in_gaps)
+        subs = self.dir / "fixed.ass"
+        with mock.patch.object(audio_separator, "_demucs_command", return_value=["demucs"]), \
+             mock.patch.object(audio_separator, "_run_demucs", side_effect=lambda *args:
+                               shutil.copyfile(background, args[-1])):
+            out = audio_mixer.mix(self.video, self.rows(), self.dir / "fixed.mp4",
+                                  original_wav=self.original, subtitle_path=subs, **options)
+        self.assert_valid_mp4(out)
+        self.assertIn(r"{\an5\pos(405,913)}", subs.read_text(encoding="utf-8-sig"))
+        graph = Path("temp/filter_complex.txt").read_text(encoding="utf-8")
+        self.assertIn("gblur=", graph)
+        self.assertIn("[covered]ass=", graph)
+        # Measure outside the synthesized speech. At 440 Hz the extracted bed is present.
+        # The original input's 220 Hz marker must be absent.
+        samples = array("f", subprocess.check_output([
+            FFMPEG, "-v", "error", "-ss", "3.6", "-i", str(out), "-t", "0.2",
+            "-ar", "8000", "-ac", "1", "-f", "f32le", "-"
+        ]))
+        def level(hz):
+            step = 2 * pi * hz / 8000
+            return abs(sum(v * complex(cos(step * i), sin(step * i)) for i, v in enumerate(samples)))
+        self.assertGreater(level(440), 1)
+        self.assertLess(level(220), level(440) * .02)
+
+    def test_fixed_export_fails_closed_without_demucs(self):
+        from src.app_settings import AppSettings, render_options
+
+        original = self.dir / "dubbed.mp4"
+        original.write_bytes(b"existing")
+        with mock.patch.object(audio_separator, "_demucs_command", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "requires Demucs"):
+                audio_mixer.mix(self.video, self.rows(), original, **render_options(AppSettings()))
+        self.assertEqual(original.read_bytes(), b"existing")
+        self.assertEqual(list(self.dir.glob("dubbed_candidate_*.mp4")), [])
+
     def test_source_level_at_both_ends_and_peak_under_loud_speech(self):
         from array import array
         import math

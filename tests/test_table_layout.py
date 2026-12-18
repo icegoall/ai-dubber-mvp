@@ -80,8 +80,8 @@ class TabPageScrollTests(unittest.TestCase):
     def test_tab_widgets_stay_reachable_for_existing_handlers(self):
         """The wrapper must not orphan the widgets that handlers and tests touch by name."""
         window = self.window
-        for name in ("tts_engine", "voice", "log", "quality", "burn_subs", "output_folder",
-                     "separation", "keep_vocals", "duck_strength"):
+        for name in ("tts_engine", "voice", "log", "quality", "output_folder",
+                     "demucs_status", "duck_strength"):
             with self.subTest(widget=name):
                 widget = getattr(window, name)
                 self.assertIsNotNone(widget.parent(), f"{name} lost its parent")

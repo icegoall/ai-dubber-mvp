@@ -19,7 +19,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from src.audio_mixer import extract_original_audio, mix
+from src.audio_mixer import mix
 from src.timeline import all_have_files, all_have_text, load_timeline, save_timeline
 from src.transcriber import build_timeline
 from src.translator import translate_segments
@@ -63,18 +63,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip stages whose artefacts already exist",
     )
-    parser.add_argument(
-        "--keep-original-vocals",
-        action="store_true", default=None,
-        help="Do not attenuate the original centre-channel vocals",
-    )
-    parser.add_argument("--separation", choices=["center_cancel", "demucs_bgm", "demucs_sfx_only"], default=None)
-    parser.add_argument("--burn-subs", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--bgm-volume", type=float, help="Original volume (default 0.28, zero mutes)")
-    parser.add_argument("--cover-mode", choices=["none", "blur", "pixelate", "solid"], default=None)
+    parser.add_argument("--bgm-volume", type=float, help="Separated background volume (default 0.28)")
     parser.add_argument("--quality", choices=["best", "balanced", "small"], default=None)
     parser.add_argument("--final-speed", type=float, choices=[1.0, 1.05, 1.1, 1.15, 1.2, 1.25], default=None)
-    parser.add_argument("--original-in-gaps", action="store_true", default=None)
     parser.add_argument("--align-start-times", action="store_true", help="Align subtitle starts to detected speech onsets")
     parser.add_argument("--fill-missed-parts", action="store_true", help="Recover uncovered speech gaps")
     parser.add_argument("--read-screen", action="store_true", help="Read burned-in subtitles with OCR with Whisper context")
@@ -150,18 +141,9 @@ def main(argv: list[str] | None = None) -> int:
     from src.app_settings import load_settings, render_options
     preset = load_preset(args.preset) if args.preset else {}
     for key, value in dict(bgm_volume=args.bgm_volume, final_speed=args.final_speed,
-                           export_quality=args.quality, original_in_gaps=args.original_in_gaps).items():
+                           export_quality=args.quality).items():
         if value is not None:
             preset.setdefault("mix_config", {})[key] = value
-    if args.burn_subs is not None:
-        preset.setdefault("subtitle_style", {})["burn_subs"] = args.burn_subs
-    if args.separation:
-        preset["separation_mode"] = args.separation
-    if args.keep_original_vocals:
-        preset["keep_original_vocals"] = True
-    if args.cover_mode:
-        preset.setdefault("cover_box", {}).update(enabled=args.cover_mode!="none", mode=args.cover_mode,
-                                                  x=0, y=.75, w=1, h=.25)
     if args.batch_dir:
         from src.batch_runner import run_batch
         results=run_batch(args.batch_dir,args.output_dir,preset=preset,series_profile=args.series,skip_existing=args.skip_existing,align_start_times=args.align_start_times,fill_missed_parts=args.fill_missed_parts,use_read_screen=args.read_screen,ocr_fps=args.ocr_fps,ocr_roi=tuple(map(float,args.ocr_roi.split(','))) if args.ocr_roi else None,auto_cover_from_ocr=args.auto_cover,tts_engine=args.tts_engine,voice_profile_id=args.voice_profile)
@@ -254,18 +236,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.resume and output.exists():
         print(f"\n[4/5] Output already exists - skipping mix: {output}")
     else:
-        print("\n[4/5] Extracting original audio")
-        if args.resume and Path(ORIGINAL_WAV).exists():
-            print(f"  reused {ORIGINAL_WAV}")
-        else:
-            extract_original_audio(video, ORIGINAL_WAV)
-        print("\n[5/5] Mixing dubbed audio")
+        print("\n[5/5] Separating source vocals and mixing dubbed audio")
         from src.voxcpm_engine import unload_model
         unload_model()
         if args.auto_cover:
             x,y,w,h=detected_roi
-            preset.setdefault("cover_box", {}).update(enabled=True, mode=args.cover_mode or "solid", x=x,y=y,w=w,h=h)
-        output=mix(video, segments, output_path=output, original_wav=ORIGINAL_WAV,
+            preset.setdefault("cover_box", {}).update(enabled=True, x=x,y=y,w=w,h=h)
+        output=mix(video, segments, output_path=output,
                    **render_options(load_settings(),preset))
 
     verify(str(output))

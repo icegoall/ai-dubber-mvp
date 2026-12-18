@@ -1,5 +1,5 @@
 from __future__ import annotations
-import importlib.util, shutil, subprocess, sys
+import hashlib, importlib.util, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from .app_settings import resolve_ffmpeg_binaries
 from .proc import text_kwargs
@@ -34,6 +34,37 @@ def separate_background(video_path: str | Path, mode='keep_original', cache_dir=
     under the Khmer voice. Any Demucs failure (missing install, out of memory, bad media) is
     logged and falls back to that same non-destructive path instead of aborting the render.
     """
+    if mode == 'background_only':
+        command = _demucs_command()
+        if command is None:
+            raise RuntimeError(
+                "Background-only export requires Demucs. Install it with "
+                "'python -m pip install demucs' in the app's Python environment, then retry Render MP4. "
+                "For the standalone app, make the demucs command available on PATH."
+            )
+        source = Path(video_path).resolve()
+        info = source.stat()
+        cache_key = hashlib.sha256(os.fsencode(
+            f"{source}|{info.st_size}|{info.st_mtime_ns}"
+        )).hexdigest()[:24]
+        cache = Path(cache_dir).resolve()
+        cache.mkdir(parents=True, exist_ok=True)
+        output = cache / f"background-{cache_key}.wav"
+        if output.is_file() and output.stat().st_size > 44:
+            log(f"Reusing separated background: {output.name}")
+            return output
+        log("Separating source vocals with Demucs. This can take several minutes.")
+        try:
+            with tempfile.TemporaryDirectory(prefix="demucs-", dir=cache) as directory:
+                work = Path(directory)
+                candidate = work / "background.wav"
+                _run_demucs(command, source, "demucs_bgm", work, candidate)
+                if candidate.stat().st_size <= 44:
+                    raise RuntimeError("Demucs produced an empty background track.")
+                candidate.replace(output)
+        except (OSError, RuntimeError) as exc:
+            raise RuntimeError(f"Could not remove the source vocals with Demucs: {exc}") from exc
+        return output
     if mode in ('keep_original','center_cancel'):
         log('Keeping the full original soundtrack')
         return None

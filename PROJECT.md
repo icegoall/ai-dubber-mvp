@@ -11,7 +11,7 @@ input/*.mp4 -> transcribe/parse -> translate -> TTS -> mix -> output/dubbed.mp4
 **Do NOT install PyTorch, Demucs, or any other heavy local ML package in v1.**
 Local speech recognition is handled by `faster-whisper` (CTranslate2/ONNX
 runtime, int8 CPU inference). Voice separation/source isolation is explicitly
-out of scope for v1; the original audio is ducked, not separated.
+handled by Demucs before export.
 
 ## Setup (PowerShell)
 
@@ -33,8 +33,8 @@ python main.py --video input/clip.mp4
 # Reuse an existing transcript
 python main.py --video input/clip.mp4 --srt input/clip.srt
 
-# Female default voice + keep original vocals + resume a partial run
-python main.py --video input/clip.mp4 --voice F --keep-original-vocals --resume
+# Female default voice and resume a partial run
+python main.py --video input/clip.mp4 --voice F --resume
 ```
 
 Arguments:
@@ -46,7 +46,6 @@ Arguments:
 | `--voice` | `M` | Default speaker (`M`/`F`) for SRT/Whisper segments |
 | `--output` | `output/dubbed.mp4` | Destination path |
 | `--resume` | off | Skip stages already completed in `temp/timeline.json` |
-| `--keep-original-vocals` | on | Preserve original vocals |
 
 ## Architecture
 
@@ -78,21 +77,26 @@ concise enough to fit. Transient API errors (429/5xx, connection faults) are
 retried with exponential backoff (up to six attempts for quota errors). Legacy `longcat-2.5` and
 `deepseek-v4.1-flash` settings are migrated to the Gemini default when loaded.
 
-## Reference dubbing defaults
+## Fixed dubbing export
 
-A fresh project keeps the original speech, music and effects at 0.28 throughout the video.
-Khmer runs at 1.8 with strong ducking (9:1). Original Sound in Gaps starts off.
-A saved zero stays muted. Missing volume settings inherit 0.28. Use
-`--bgm-volume 0` for mute or `--no-burn-subs` for audio only over the original picture.
-The default export is H.264/AAC at 1.0×. Khmer burns at bottom center in white
-Leelawadee UI, size 24, outline 2, bottom margin 10 on a 1080-high canvas.
-Cover is off. Check the lowest Chinese line in preview and shorten long translations
-if they wrap over it. Embedded caption heights vary by video.
+The app separates source vocals with Demucs and mixes the resulting background at 0.28
+under Khmer speech at 1.8, with strong ducking. Background Volume can still be adjusted.
+Install Demucs in the same Python environment as the source app with
+`python -m pip install demucs`. For a standalone installation, install Demucs separately
+and make the `demucs` command available on PATH. The first render may download model
+weights and take several minutes. If separation fails, export stops with an error.
+
+The app blurs the Chinese caption area and centers the Khmer captions inside the blur.
+Adjust the four values under **Visuals & Subtitles → Chinese Subtitle Blur Area** until
+the outline covers the embedded text in your source preview. The initial area covers
+the lower part of the frame. Caption placement varies by video. Older projects and presets
+automatically use the fixed export style. Their timeline and supported settings still load.
+The default output stays H.264/AAC at 1.0× speed.
 
 SRT takes priority. Otherwise the app tries optional RapidOCR, uses readable Chinese
 captions with Whisper context, and keeps uncovered speech. Without reliable OCR it
 uses Whisper. Nearby phrases are grouped before translation. Standalone fillers keep
-only the continuous source sound. The configured Gemini model (default
+only the separated background. The configured Gemini model (default
 `gemini-3.8-flash` where available) receives the series glossary. On quota exhaustion,
 retry translation in the same workspace or use `--resume` to reuse completed rows.
 
@@ -208,8 +212,8 @@ existing faster-whisper dependency, and translation requires `GEMINI_API_KEY`.
 
 ## Phase 3 modules
 
-`src/audio_separator.py` optionally uses a Demucs executable for cached vocal
-separation; when unavailable it returns to the full original soundtrack.
+`src/audio_separator.py` uses Demucs for vocal separation and caches the background
+for each source file. App exports stop if separation is unavailable.
 `src/video_styler.py` writes UTF-8 BOM ASS subtitles and builds cover/subtitle
 video filters. `src/preflight.py` reports render readiness issues, while
 `src/project_store.py` reads and writes `.dubproj.json` projects and named JSON
@@ -220,19 +224,17 @@ presets. Project data contains `video_path`, `timeline`, `separation_mode`,
 
 ## Phase 3B audio/export options
 
-The CLI accepts `--separation center_cancel|demucs_bgm|demucs_sfx_only`,
-`--burn-subs`, `--cover-mode none|blur|pixelate|solid`,
-`--quality best|balanced|small`, `--final-speed` (1.0–1.25), and
-`--original-in-gaps`. Demucs remains optional; absence falls back to the
-original soundtrack mix. `MixConfig` controls bed/voice gain, ducking, gap restoration,
-video quality, and final playback speed. Segment rows may set
-`keep_original: true` to omit that row's synthesized clip and retain the source at its configured gain.
+The CLI accepts `--quality best|balanced|small`, `--bgm-volume`, `--auto-cover`,
+and `--final-speed` (1.0–1.25). Exports require Demucs. The background comes from the
+`no_vocals.wav` stem and the source vocal track is excluded from the mix. The internal
+`keep_original` row field remains readable in saved projects and skips Khmer for that row.
+The app plays the separated background throughout the video.
 
 ## Phase 3C desktop studio
 
 The desktop right panel is organized into **Audio & Voices**, **Visuals &
 Subtitles**, **Export**, and **Logs** tabs. The subtitle power bar supports
-contiguous merge, midpoint split, target-text find/replace, Keep Orig, and
+contiguous merge, midpoint split, target-text find/replace, Skip Dub, and
 snapshot undo/redo. Ready to Render shows row-level preflight findings and
 highlights affected rows. Project files persist pipeline settings and timeline;
 reusable presets persist mix, subtitle, cover, and voice defaults.

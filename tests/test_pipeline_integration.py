@@ -333,9 +333,11 @@ class MainWindowRenderDefaultsTests(unittest.TestCase):
 
     def test_a_fresh_window_uses_the_shipped_render(self):
         window = self.window
-        self.assertTrue(window.burn_subs.isChecked(), "Khmer subtitles are burned by default")
-        self.assertTrue(window.keep_vocals.isChecked())
-        self.assertEqual(window.separation.currentData(), "center_cancel")
+        style = window._project_data()
+        self.assertTrue(style["subtitle_style"]["burn_subs"])
+        self.assertFalse(style["keep_original_vocals"])
+        self.assertEqual(style["separation_mode"], "background_only")
+        self.assertEqual(style["cover_box"]["mode"], "blur")
         self.assertEqual(window.bgm_slider.value(), 28)
         self.assertEqual(window.voice_slider.value(), 180)
         self.assertTrue(window.ducking.isChecked())
@@ -344,40 +346,31 @@ class MainWindowRenderDefaultsTests(unittest.TestCase):
         self.assertEqual(window.subtitle_font.currentText(), "Leelawadee UI")
         self.assertEqual(window.font_size.value(), 24)
         self.assertEqual(window.outline.value(), 2)
-        self.assertEqual(window.margin_slider.value(), 10)
 
     def test_a_project_without_saved_style_keeps_the_shipped_defaults(self):
         self.window.load_project_data({"video_path": "", "timeline": [],
                                        "mix_config": {}, "subtitle_style": {}})
-        self.assertTrue(self.window.burn_subs.isChecked())
-        self.assertTrue(self.window.keep_vocals.isChecked())
+        self.assertTrue(self.window._project_data()["cover_box"]["enabled"])
         self.assertEqual(self.window.bgm_slider.value(), 28)
         self.assertEqual(self.window.voice_slider.value(), 180)
         self.assertEqual(self.window.final_speed.currentText(), "1.0x")
 
     def test_user_choices_round_trip_through_project_data(self):
-        self.window.burn_subs.setChecked(False)
-        self.window.keep_vocals.setChecked(False)
         self.window.bgm_slider.setValue(55)
         self.window.voice_slider.setValue(120)
         self.window.duck_strength.setCurrentText("Light")
         self.window.final_speed.setCurrentText("1.1x")
-        self.window.margin_slider.setValue(44)
-        self.window.separation.setCurrentIndex(self.window.separation.findData("demucs_bgm"))
+        self.window.box_sliders["y"].setValue(65)
         data = self.window._project_data()
 
         self.window.load_project_data({"video_path": "", "timeline": [],
                                        "mix_config": {}, "subtitle_style": {}})
-        self.assertTrue(self.window.burn_subs.isChecked())   # defaults restored first
         self.window.load_project_data(data)
-        self.assertFalse(self.window.burn_subs.isChecked())
-        self.assertFalse(self.window.keep_vocals.isChecked())
         self.assertEqual(self.window.bgm_slider.value(), 55)
         self.assertEqual(self.window.voice_slider.value(), 120)
         self.assertEqual(self.window.duck_strength.currentText().lower(), "light")
         self.assertEqual(self.window.final_speed.currentText(), "1.1x")
-        self.assertEqual(self.window.margin_slider.value(), 44)
-        self.assertEqual(self.window.separation.currentData(), "demucs_bgm")
+        self.assertEqual(self.window.box_sliders["y"].value(), 65)
 
     def test_start_job_hands_the_shipped_render_to_the_worker(self):
         self.window.video_path = str(self.root / "clip.mp4")
@@ -395,8 +388,8 @@ class MainWindowRenderDefaultsTests(unittest.TestCase):
 
         self.assertEqual(captured["action"], "run_all")
         self.assertTrue(captured["burn_subs"])
-        self.assertTrue(captured["keep_original"])
-        self.assertEqual(captured["separation_mode"], "center_cancel")
+        self.assertFalse(captured["keep_original"])
+        self.assertEqual(captured["separation_mode"], "background_only")
         config = captured["mix_config"]
         self.assertAlmostEqual(config.bgm_volume, 0.28)
         self.assertAlmostEqual(config.voice_volume, 1.8)

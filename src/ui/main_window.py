@@ -38,7 +38,7 @@ from .preset_dialog import PresetManagerDialog
 from src.voice_profiles import list_voice_profiles
 from src.voxcpm_engine import voxcpm_status
 from src.app_settings import (DEFAULT_KEEP_ORIGINAL_VOCALS, DEFAULT_SEPARATION_MODE,
-    DEFAULT_SUBTITLE_COLOR, burn_subs_from_settings, get_app_root, get_resource_root,
+    DEFAULT_CAPTION_BOX, DEFAULT_SUBTITLE_COLOR, get_app_root, get_resource_root,
     load_settings, mix_config_from_settings, settings_path, subtitle_style_from_settings)
 from .settings_dialog import SettingsDialog
 from .workers import WorkerHandle
@@ -152,7 +152,7 @@ class MainWindow(TabsMixin, QMainWindow):
         self.merge_btn.clicked.connect(self.merge_selected); self.split_btn.clicked.connect(self.split_selected); self.find_btn.clicked.connect(self.show_find_replace); self.undo_btn.clicked.connect(self.undo); self.redo_btn.clicked.connect(self.redo)
         self.sync_btn.clicked.connect(self.open_sync_dialog); self.missed_btn.clicked.connect(self.open_missed_dialog)
         self.crowd_btn.clicked.connect(self.open_crowd_dialog);self.manage_voices.clicked.connect(self.open_voice_manager);self.tts_engine.currentIndexChanged.connect(self.mark_dirty)
-        self.text_color_btn.clicked.connect(self.pick_text_color); self.cover_color_btn.clicked.connect(self.pick_cover_color); self.clear_log_btn.clicked.connect(self.log.clear); self.export_log_btn.clicked.connect(self.export_log)
+        self.text_color_btn.clicked.connect(self.pick_text_color); self.clear_log_btn.clicked.connect(self.log.clear); self.export_log_btn.clicked.connect(self.export_log)
         self.shortcuts=[]
         for key,fn in (("Ctrl+S",self.save_project_dialog),("Ctrl+Z",self.undo),("Ctrl+Y",self.redo),("Ctrl+F",self.show_find_replace)):
             sc=QShortcut(QKeySequence(key),self); sc.activated.connect(fn); self.shortcuts.append(sc)
@@ -160,10 +160,10 @@ class MainWindow(TabsMixin, QMainWindow):
         if self.settings.autosave_enabled:self.autosave_timer.start()
         self.refresh_presets()
         self.refresh_series()
-        for widget in (self.voice,self.separation,self.duck_strength,self.cover_mode,self.quality,self.final_speed): widget.currentIndexChanged.connect(self.mark_dirty)
-        for widget in (self.keep_vocals,self.ducking,self.original_gaps,self.burn_subs,self.cover_enabled): widget.toggled.connect(self.mark_dirty)
-        for widget in (self.bgm_slider,self.voice_slider,self.font_size,self.outline,self.margin_slider,self.opacity_slider,*self.box_sliders.values()): widget.valueChanged.connect(self.mark_dirty)
-        self.min_gap.valueChanged.connect(self.mark_dirty); self.max_tts_speed.valueChanged.connect(self.mark_dirty); self.subtitle_font.currentTextChanged.connect(self.mark_dirty); self.output_name.textChanged.connect(self.mark_dirty)
+        for widget in (self.voice,self.duck_strength,self.quality,self.final_speed): widget.currentIndexChanged.connect(self.mark_dirty)
+        self.ducking.toggled.connect(self.mark_dirty)
+        for widget in (self.bgm_slider,self.voice_slider,self.font_size,self.outline,*self.box_sliders.values()): widget.valueChanged.connect(self.mark_dirty)
+        self.max_tts_speed.valueChanged.connect(self.mark_dirty); self.subtitle_font.currentTextChanged.connect(self.mark_dirty); self.output_name.textChanged.connect(self.mark_dirty)
         if TIMELINE.exists(): self.load_segments()
         self._history_state=json.loads(json.dumps(self.segments))
         self.update_source_toggle()
@@ -554,23 +554,15 @@ class MainWindow(TabsMixin, QMainWindow):
         av.addWidget(divider())
         av.addSpacing(2)
         av.addWidget(section_label("AUDIO MIX"))
-        self.separation = QComboBox()
-        self.separation.addItem("Keep original quietly under Khmer", "center_cancel")
-        self.separation.addItem("Demucs BGM+SFX", "demucs_bgm")
-        self.separation.addItem("Demucs SFX Only", "demucs_sfx_only")
-        self.separation.setCurrentIndex(max(0, self.separation.findData(DEFAULT_SEPARATION_MODE)))
-        add_field(av, "Audio separation", self.separation)
+        av.addWidget(field_label("Background only · source vocals removed"))
         self.demucs_status = QLabel(
-            "Demucs detected" if demucs_available() else "Demucs unavailable — keeping original audio"
+            "Demucs detected" if demucs_available() else "Demucs is required to remove the original vocals."
         )
         self.demucs_status.setObjectName("fieldHint")
         self.demucs_status.setWordWrap(True)
         av.addWidget(self.demucs_status)
-        self.keep_vocals = QCheckBox("Keep Original Vocals")
-        self.keep_vocals.setChecked(DEFAULT_KEEP_ORIGINAL_VOCALS)
-        av.addWidget(self.keep_vocals)
         self.bgm_slider, self.bgm_value = self._volume_slider(
-            av, "Original volume", round(mix_defaults.bgm_volume * 100), 0, 150, lambda v: v / 100
+            av, "Background volume", round(mix_defaults.bgm_volume * 100), 0, 150, lambda v: v / 100
         )
         self.voice_slider, self.voice_value = self._volume_slider(
             av, "Voice volume", round(mix_defaults.voice_volume * 100), 0, 200, lambda v: v / 100
@@ -582,17 +574,9 @@ class MainWindow(TabsMixin, QMainWindow):
         self.duck_strength.addItems(["Light", "Medium", "Strong"])
         self.duck_strength.setCurrentText(mix_defaults.ducking_strength.title())
         add_field(av, "Ducking strength", self.duck_strength)
-        self.original_gaps = QCheckBox("Original Sound in Gaps")
-        av.addWidget(self.original_gaps)
         preview_button = QPushButton("Preview selected row")
         preview_button.clicked.connect(self.preview_row)
         av.addWidget(preview_button)
-        self.min_gap = QDoubleSpinBox()
-        self.min_gap.setRange(.5, 10)
-        self.min_gap.setSingleStep(.25)
-        self.min_gap.setDecimals(2)
-        self.min_gap.setValue(1.5)
-        self.min_gap.setToolTip("Only restore source audio in silent dialogue gaps at least this long.")
         self.max_tts_speed = QDoubleSpinBox()
         self.max_tts_speed.setRange(1.0, 1.5)
         self.max_tts_speed.setSingleStep(.05)
@@ -602,7 +586,6 @@ class MainWindow(TabsMixin, QMainWindow):
             "Preflight warns when a TTS clip must be time-stretched beyond this speed multiplier to fit "
             "its subtitle slot. Higher compression may make speech sound faster."
         )
-        add_field(av, "Minimum gap duration (s)", self.min_gap)
         add_field(
             av, "Max TTS speed-up (x)", self.max_tts_speed,
             "Preflight flags rows that need faster speech than this limit.",
@@ -614,9 +597,7 @@ class MainWindow(TabsMixin, QMainWindow):
         vv.setContentsMargins(*page_margins)
         vv.setSpacing(6)
         vv.addWidget(section_label("SUBTITLES"))
-        self.burn_subs = QCheckBox("Burn-in Khmer Subtitles")
-        self.burn_subs.setChecked(burn_subs_from_settings(defaults))
-        vv.addWidget(self.burn_subs)
+        vv.addWidget(field_label("Khmer subtitles are burned over the blur"))
         self.subtitle_font = QComboBox()
         self.subtitle_font.setEditable(True)
         self.subtitle_font.addItems(["Leelawadee UI", "Khmer OS Battambang", "Segoe UI"])
@@ -634,50 +615,15 @@ class MainWindow(TabsMixin, QMainWindow):
         self.outline.setRange(0, 10)
         self.outline.setValue(int(style_defaults["outline"]))
         add_field(vv, "Outline width", self.outline)
-        margin_head = QHBoxLayout()
-        margin_head.addWidget(field_label("Vertical position (MarginV)"))
-        margin_head.addStretch(1)
-        self.margin_value = QLabel(str(int(style_defaults["margin_v"])))
-        self.margin_value.setObjectName("valueLabel")
-        margin_head.addWidget(self.margin_value)
-        vv.addLayout(margin_head)
-        self.margin_slider = QSlider(Qt.Orientation.Horizontal)
-        self.margin_slider.setRange(0, 200)
-        self.margin_slider.setValue(int(style_defaults["margin_v"]))
-        self.margin_slider.valueChanged.connect(lambda value: self.margin_value.setText(str(value)))
-        vv.addWidget(self.margin_slider)
         vv.addSpacing(4)
         vv.addWidget(divider())
         vv.addSpacing(2)
-        vv.addWidget(section_label("ORIGINAL HARDSUB COVER"))
-        self.cover_enabled = QCheckBox("Cover Original Hardsubs")
-        vv.addWidget(self.cover_enabled)
-        self.cover_mode = QComboBox()
-        self.cover_mode.addItem("Blur", "blur")
-        self.cover_mode.addItem("Pixelate", "pixelate")
-        self.cover_mode.addItem("Solid Color", "solid")
-        add_field(vv, "Cover style", self.cover_mode)
-        self.cover_color = "black"
-        self.cover_color_btn = QPushButton("Cover Color")
-        self.cover_color_btn.setToolTip("Choose the colour used by the Solid Color cover style")
-        add_field(vv, "Cover color", self.cover_color_btn)
-        opacity_head = QHBoxLayout()
-        opacity_head.addWidget(field_label("Cover opacity"))
-        opacity_head.addStretch(1)
-        self.opacity_value = QLabel("100%")
-        self.opacity_value.setObjectName("valueLabel")
-        opacity_head.addWidget(self.opacity_value)
-        vv.addLayout(opacity_head)
-        self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
-        self.opacity_slider.setRange(0, 100)
-        self.opacity_slider.setValue(100)
-        self.opacity_slider.valueChanged.connect(lambda value: self.opacity_value.setText(f"{value}%"))
-        vv.addWidget(self.opacity_slider)
+        vv.addWidget(section_label("CHINESE SUBTITLE BLUR AREA"))
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(2)
         self.box_sliders = {}
-        for index, (key, value) in enumerate((("x", 10), ("y", 72), ("w", 80), ("h", 20))):
+        for index, (key, value) in enumerate((key, round(value * 100)) for key, value in DEFAULT_CAPTION_BOX.items()):
             cell = QVBoxLayout()
             cell.setSpacing(2)
             cell.addWidget(field_label(key.upper()))
@@ -692,7 +638,8 @@ class MainWindow(TabsMixin, QMainWindow):
         grid.setColumnStretch(1, 1)
         vv.addLayout(grid)
         self.overlay = CoverOverlay(self.video_widget)
-        self.cover_enabled.toggled.connect(self.update_overlay)
+        self.player.videoSink().videoSizeChanged.connect(self.update_overlay)
+        self.player.sourceChanged.connect(self.update_overlay)
         self.tabs.addTab(visual, "Visuals & Subtitles")
 
         export = QWidget()
@@ -814,7 +761,7 @@ class MainWindow(TabsMixin, QMainWindow):
         self.table = QTableWidget(0, 8)
         self.table.setObjectName("timelineTable")
         self.table.setHorizontalHeaderLabels(
-            ["ID", "Start (ms)", "End (ms)", "Speaker", "Source Text", "Khmer Translation", "Keep Orig", "Actions"]
+            ["ID", "Start (ms)", "End (ms)", "Speaker", "Source Text", "Khmer Translation", "Skip Dub", "Actions"]
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -1150,9 +1097,23 @@ class MainWindow(TabsMixin, QMainWindow):
         layout.addWidget(slider); return slider,number
     def update_overlay(self,*_):
         if not hasattr(self,'overlay'):return
-        if self.cover_enabled.isChecked():
-            parent=self.video_widget; self.overlay.setGeometry(parent.rect()); x,y,w,h=[self.box_sliders[k].value()/100 for k in ('x','y','w','h')]; self.overlay.box=QRect(int(x*parent.width()),int(y*parent.height()),int(w*parent.width()),int(h*parent.height())); self.overlay.show(); self.overlay.raise_()
-        else:self.overlay.box=None; self.overlay.hide()
+        parent = self.video_widget
+        self.overlay.setGeometry(parent.rect())
+        x, y, w, h = (self.box_sliders[k].value() / 100 for k in ("x", "y", "w", "h"))
+        if not self.video_path or (self.last_render and self.player.source().toLocalFile() == self.last_render):
+            self.overlay.hide()
+            return
+        sink = self.player.videoSink()
+        size = sink.videoSize() if sink else parent.size()
+        area = parent.rect()
+        if not size.isEmpty():
+            size.scale(area.size(), Qt.KeepAspectRatio)
+            area = QRect((parent.width() - size.width()) // 2, (parent.height() - size.height()) // 2,
+                         size.width(), size.height())
+        self.overlay.box = QRect(area.x() + round(x * area.width()), area.y() + round(y * area.height()),
+                                 round(min(w, 1-x) * area.width()), round(min(h, 1-y) * area.height()))
+        self.overlay.show()
+        self.overlay.raise_()
         self.overlay.update()
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -1402,24 +1363,26 @@ class MainWindow(TabsMixin, QMainWindow):
         row=next((i for i,s in enumerate(self.segments) if s.get('id')==issue.get('row_id')),None)
         if row is not None:self.table.selectRow(row); self.table.scrollToItem(self.table.item(row,0))
     def _project_data(self):
-        return {'video_path':self.video_path,'timeline':self.segments,'separation_mode':self.separation.currentData(),'active_series':self.active_series.currentData(),'tts_engine':self.tts_engine.currentData(),
-            'mix_config':{'bgm_volume':self.bgm_slider.value()/100,'voice_volume':self.voice_slider.value()/100,'ducking_enabled':self.ducking.isChecked(),'ducking_strength':self.duck_strength.currentText().lower(),'original_in_gaps':self.original_gaps.isChecked(),'min_gap_sec':self.min_gap.value(),'export_quality':self.quality.currentText().lower(),'final_speed':float(self.final_speed.currentText().rstrip('x'))},
-            'subtitle_style':{'font':self.subtitle_font.currentText(),'font_size':self.font_size.value(),'color':self.text_color,'outline':self.outline.value(),'margin_v':self.margin_slider.value(),'burn_subs':self.burn_subs.isChecked()},
-            'cover_box':{'enabled':self.cover_enabled.isChecked(),**{k:self.box_sliders[k].value()/100 for k in ('x','y','w','h')},'mode':self.cover_mode.currentData(),'color':self.cover_color,'opacity':self.opacity_slider.value()/100},'default_voice':self.voice.currentData(),'keep_original_vocals':self.keep_vocals.isChecked(),'max_tts_speed':self.max_tts_speed.value(),'output_name':self.output_name.text(),'output_folder':self.output_folder.text().strip()}
+        return {'video_path':self.video_path,'timeline':self.segments,'separation_mode':DEFAULT_SEPARATION_MODE,'active_series':self.active_series.currentData(),'tts_engine':self.tts_engine.currentData(),
+            'mix_config':{'bgm_volume':self.bgm_slider.value()/100,'voice_volume':self.voice_slider.value()/100,'ducking_enabled':self.ducking.isChecked(),'ducking_strength':self.duck_strength.currentText().lower(),'export_quality':self.quality.currentText().lower(),'final_speed':float(self.final_speed.currentText().rstrip('x'))},
+            'subtitle_style':{'font':self.subtitle_font.currentText(),'font_size':self.font_size.value(),'color':self.text_color,'outline':self.outline.value(),'burn_subs':True},
+            'cover_box':{'enabled':True,**{k:self.box_sliders[k].value()/100 for k in ('x','y','w','h')},'mode':'blur'},'default_voice':self.voice.currentData(),'keep_original_vocals':DEFAULT_KEEP_ORIGINAL_VOCALS,'max_tts_speed':self.max_tts_speed.value(),'output_name':self.output_name.text(),'output_folder':self.output_folder.text().strip()}
     def _apply_mix_data(self,data):
         # A project saved before these keys existed falls back to the app-level reference
         # defaults rather than to a hard-coded number here.
         reference=mix_config_from_settings(self.settings)
-        self.bgm_slider.setValue(round(data.get('bgm_volume',reference.bgm_volume)*100)); self.voice_slider.setValue(round(data.get('voice_volume',reference.voice_volume)*100)); self.ducking.setChecked(data.get('ducking_enabled',reference.ducking_enabled)); self.duck_strength.setCurrentText(data.get('ducking_strength',reference.ducking_strength).title()); self.original_gaps.setChecked(data.get('original_in_gaps',reference.original_in_gaps)); self.min_gap.setValue(data.get('min_gap_sec',reference.min_gap_sec)); self.quality.setCurrentText(data.get('export_quality',reference.export_quality).title()); self.final_speed.setCurrentText(f"{data.get('final_speed',reference.final_speed):g}x")
+        self.bgm_slider.setValue(round(data.get('bgm_volume',reference.bgm_volume)*100)); self.voice_slider.setValue(round(data.get('voice_volume',reference.voice_volume)*100)); self.ducking.setChecked(data.get('ducking_enabled',reference.ducking_enabled)); self.duck_strength.setCurrentText(data.get('ducking_strength',reference.ducking_strength).title()); self.quality.setCurrentText(data.get('export_quality',reference.export_quality).title()); self.final_speed.setCurrentText(f"{data.get('final_speed',reference.final_speed):g}x")
     def load_project_data(self,data,write_timeline=True):
-        self.video_path=data.get('video_path',''); self.segments=data.get('timeline',[]); self.populate_table(); self._history_state=json.loads(json.dumps(self.segments)); self._apply_mix_data(data.get('mix_config',{})); self.keep_vocals.setChecked(data.get('keep_original_vocals',DEFAULT_KEEP_ORIGINAL_VOCALS)); self.max_tts_speed.setValue(data.get('max_tts_speed',1.5)); self.voice.setCurrentIndex(max(0,self.voice.findData(data.get('default_voice','M')))); self.output_name.setText(data.get('output_name','dubbed.mp4')); self.output_folder.setText(data.get('output_folder',''))
+        self.video_path=data.get('video_path',''); self.segments=data.get('timeline',[]); self.populate_table(); self._history_state=json.loads(json.dumps(self.segments)); self._apply_mix_data(data.get('mix_config',{})); self.max_tts_speed.setValue(data.get('max_tts_speed',1.5)); self.voice.setCurrentIndex(max(0,self.voice.findData(data.get('default_voice','M')))); self.output_name.setText(data.get('output_name','dubbed.mp4')); self.output_folder.setText(data.get('output_folder',''))
         self.tts_engine.setCurrentIndex(max(0,self.tts_engine.findData(data.get('tts_engine','edge-tts'))))
-        self.separation.setCurrentIndex(max(0,self.separation.findData(data.get('separation_mode',DEFAULT_SEPARATION_MODE))))
         if data.get('active_series'):self.active_series.setCurrentIndex(max(0,self.active_series.findData(data['active_series'])))
         st=data.get('subtitle_style',{}); reference=subtitle_style_from_settings(self.settings)
-        self.subtitle_font.setCurrentText(st.get('font',reference['font'])); self.font_size.setValue(int(st.get('font_size',reference['font_size']))); self.text_color=st.get('color',reference['color']); self.outline.setValue(int(st.get('outline',reference['outline']))); self.margin_slider.setValue(int(st.get('margin_v',reference['margin_v']))); self.burn_subs.setChecked(st.get('burn_subs',burn_subs_from_settings(self.settings)))
-        box=data.get('cover_box',{}); self.cover_enabled.setChecked(box.get('enabled',False)); self.cover_mode.setCurrentIndex(max(0,self.cover_mode.findData(box.get('mode','blur')))); self.cover_color=box.get('color','black'); self.opacity_slider.setValue(round(box.get('opacity',1)*100))
-        for k,sl in self.box_sliders.items():sl.setValue(round(box.get(k,0)*100))
+        self.subtitle_font.setCurrentText(st.get('font',reference['font'])); self.font_size.setValue(int(st.get('font_size',reference['font_size']))); self.text_color=st.get('color',reference['color']); self.outline.setValue(int(st.get('outline',reference['outline'])))
+        box=data.get('cover_box',{})
+        if not box.get('enabled') or not box.get('w') or not box.get('h'):
+            box=DEFAULT_CAPTION_BOX
+        for key, slider in self.box_sliders.items():
+            slider.setValue(round(box.get(key, DEFAULT_CAPTION_BOX[key]) * 100))
         if write_timeline: save_timeline(self.segments,TIMELINE)
         self._dirty=False; self._history=[]; self._redo=[]; self._history_state=json.loads(json.dumps(self.segments))
         if self.video_path and Path(self.video_path).is_file():self.player.stop(); self.player.setSource(QUrl.fromLocalFile(self.video_path)); self.player.pause(); self._hide_video_placeholder(); self._set_preview_meta(self.video_path)
@@ -1469,7 +1432,6 @@ class MainWindow(TabsMixin, QMainWindow):
     def apply_screen_result(self,result,roi,auto_cover=False):
         self.segments=self.workspace.retarget([dict(s) for s in result.get('segments',[])]); self.populate_table(); self.save_edits()
         if auto_cover:
-            self.cover_enabled.setChecked(True)
             for key,value in zip(('x','y','w','h'),roi):self.box_sliders[key].setValue(max(0,min(100,round(float(value)*100))))
         self.log_line(f"Loaded {len(self.segments)} OCR subtitle segment(s)")
     def apply_selected_preset(self):
@@ -1501,9 +1463,6 @@ class MainWindow(TabsMixin, QMainWindow):
     def pick_text_color(self):
         color=QColorDialog.getColor(QColor('white'),self)
         if color.isValid():self.text_color=f"&H00{color.blue():02X}{color.green():02X}{color.red():02X}"; self._dirty=True
-    def pick_cover_color(self):
-        color=QColorDialog.getColor(QColor(self.cover_color),self)
-        if color.isValid():self.cover_color=color.name(); self._dirty=True
     def export_log(self):
         path,_=QFileDialog.getSaveFileName(self,'Export Log','dubbing.log','Log (*.log *.txt)')
         if path:Path(path).write_text(self.log.toPlainText(),encoding='utf-8')

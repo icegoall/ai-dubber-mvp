@@ -17,8 +17,9 @@ LEGACY_TRANSLATION_MODELS = {
     "deepseek-v4.1-flash": DEFAULT_TRANSLATION_MODEL,
 }
 DUCKING_STRENGTHS = ("light", "medium", "strong")
-DEFAULT_SEPARATION_MODE = "center_cancel"
-DEFAULT_KEEP_ORIGINAL_VOCALS = True
+DEFAULT_SEPARATION_MODE = "background_only"
+DEFAULT_KEEP_ORIGINAL_VOCALS = False
+DEFAULT_CAPTION_BOX = {"x": .05, "y": .72, "w": .90, "h": .25}
 DEFAULT_SUBTITLE_COLOR = "&H00FFFFFF"
 
 
@@ -228,19 +229,24 @@ def burn_subs_from_settings(settings) -> bool:
 
 
 def render_options(settings, preset=None):
-    """Resolve partial presets without losing explicit zero/False choices."""
+    """Apply the fixed export style while keeping levels and caption geometry editable."""
     preset = preset or {}
     style = preset.get("subtitle_style", {})
     cover = preset.get("cover_box", {})
+    region = {key: cover.get(key, value) for key, value in DEFAULT_CAPTION_BOX.items()}
+    # Old projects can have a disabled cover with zero width and height.
+    if not cover.get("enabled") or not region["w"] or not region["h"]:
+        region = dict(DEFAULT_CAPTION_BOX)
     return dict(
-        config=mix_config_from_settings(settings, **preset.get("mix_config", {})),
-        burn_subs=style.get("burn_subs", burn_subs_from_settings(settings)),
+        config=mix_config_from_settings(settings, **{
+            **preset.get("mix_config", {}), "original_in_gaps": False, "center_cancel": False
+        }),
+        burn_subs=True,
         subtitle_style=subtitle_style_from_settings(settings, **{
             k: v for k, v in style.items()
             if k in {"font", "font_size", "color", "outline", "shadow", "margin_v"}
         }),
-        cover_box=cover, cover_mode=cover.get("mode", "solid") if cover.get("enabled") else "none",
-        cover_color=cover.get("color", "black"), cover_opacity=cover.get("opacity", 1),
-        separation_mode=preset.get("separation_mode", DEFAULT_SEPARATION_MODE),
-        keep_original_vocals=preset.get("keep_original_vocals", DEFAULT_KEEP_ORIGINAL_VOCALS),
+        cover_box={"enabled": True, **region}, cover_mode="blur",
+        separation_mode=DEFAULT_SEPARATION_MODE,
+        keep_original_vocals=DEFAULT_KEEP_ORIGINAL_VOCALS,
     )

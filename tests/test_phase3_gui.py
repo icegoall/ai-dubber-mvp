@@ -26,7 +26,7 @@ class GuiStudioTests(unittest.TestCase):
  def test_preflight_highlight_project_and_preset(self):
   issues=self.w.run_preflight(); self.assertTrue(issues); self.assertIsNotNone(self.w.table.item(0,0).background().color())
   data=self.w._project_data(); save_path=self.d/'p.dubproj.json'; ui.save_project(save_path,data); self.w.load_project_data(ui.load_project(save_path)); self.assertEqual(self.w.tabs.count(),4)
-  ui.save_preset('episode',data,self.d/'presets'); self.w.refresh_presets(); self.w.presets.setCurrentText('episode'); self.w.apply_selected_preset(); self.assertEqual(self.w.separation.currentData(),data['separation_mode'])
+  ui.save_preset('episode',data,self.d/'presets'); self.w.refresh_presets(); self.w.presets.setCurrentText('episode'); self.w.apply_selected_preset(); self.assertEqual(self.w._project_data()['separation_mode'],'background_only')
 
 if __name__=='__main__':unittest.main(verbosity=2)
 

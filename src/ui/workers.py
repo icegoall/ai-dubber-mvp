@@ -251,7 +251,7 @@ class PipelineWorker(QObject):
             from src.timeline import load_timeline
             self.segments = self.segments or load_timeline(self.timeline_path)
             if not self.video: raise RuntimeError("Load a video before rendering")
-            original = (self.video if self.preview_id is not None else
+            original = (self.video if self.preview_id is not None or self.separation_mode == 'background_only' else
                         extract_original_audio(self.video, Path(self.work_dir) / "original_audio.wav"))
             from src.audio_mixer import MixConfig
             result = mix(self.video, self.segments, output_path=self.output_path,

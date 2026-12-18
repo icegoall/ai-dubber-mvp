@@ -181,7 +181,7 @@ def build_filter_graph(segments,keep_original_vocals=True,original_input_index=1
         restore.append((cursor,float(total_duration)))
     # A muted original must stay muted: the restore gate would otherwise mix the untouched
     # track back in at unity gain for every keep_original row.
-    if cfg.original_muted: restore=[]
+    if cfg.original_muted or background_path: restore=[]
     if restore:
         # Short ramps prevent clicks at restored-audio boundaries.
         expr='+'.join(f"if(between(t,{a+0.08:.3f},{max(a+0.08,b-0.08):.3f}),1,if(between(t,{a:.3f},{a+0.08:.3f}),(t-{a:.3f})/0.08,if(between(t,{max(a+0.08,b-0.08):.3f},{b:.3f}),({b:.3f}-t)/0.08,0)))" for a,b in restore)
@@ -255,8 +255,15 @@ def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals
     if separation_mode=='center_cancel' and not cfg.center_cancel:
         print('[render] Keeping the full original soundtrack (center-channel vocal cancellation is opt-in)')
     separated=separate_background(video,mode,cache_dir=work_dir)
-    if not Path(original_wav).exists(): extract_original_audio(video,original_wav)
-    graph=build_filter_graph(rows,keep_original_vocals,config=cfg,background_path=separated,voice_input_index=3 if separated else 2,total_duration=video_seconds)
+    # Only the separated stem is an audio input in background-only mode.
+    background_only = mode == 'background_only'
+    if background_only and separated is None:
+        raise RuntimeError("Cannot export without the separated background track.")
+    if not background_only and not Path(original_wav).exists():
+        extract_original_audio(video,original_wav)
+    graph=build_filter_graph(rows,keep_original_vocals,config=cfg,
+        background_path=separated, original_input_index=0 if background_only else 1,
+        voice_input_index=3 if separated and not background_only else 2,total_duration=video_seconds)
     out=_writable_output(output_path)
     with tempfile.TemporaryDirectory(prefix='aidub_') as scratch_dir:
         work=Path(scratch_dir); video_graph=''
@@ -274,7 +281,9 @@ def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals
                         for field in ('start_ms','end_ms'):
                             row[field] -= round(begin*1000)
                     subtitle_path=work/'preview.ass'
-                ass=make_ass(timed,path=subtitle_path,play_res=(round(1080*w/h),1080),**{k:v for k,v in (subtitle_style or {}).items() if k in allowed})
+                ass=make_ass(timed,path=subtitle_path,play_res=(round(1080*w/h),1080),
+                             caption_box=cover_box if cover_mode=='blur' else None,
+                             **{k:v for k,v in (subtitle_style or {}).items() if k in allowed})
                 # FFmpeg runs inside work_dir, so the filter only needs a plain file name:
                 # no drive colon, quote or comma to escape, whatever the project path is.
                 shutil.copyfile(ass,work/'subs.ass'); subs='subs.ass'
@@ -295,7 +304,8 @@ def mix(video_path,segments,output_path='output/dubbed.mp4',keep_original_vocals
         if preview_id is not None:
             # Seek the picture before decoding. Audio retains its original ducking timeline.
             cmd+=['-ss',str(begin),'-t',str(stop-begin)]
-        cmd+=['-i',video,'-i',os.path.abspath(original_wav)]
+        cmd+=['-i',video]
+        if not background_only: cmd+=['-i',os.path.abspath(original_wav)]
         if separated: cmd+=['-i',os.path.abspath(separated)]
         for s in active: cmd+=['-i',os.path.abspath(s['tts_path'])]
         cmd+=[flag,str(graph_file)] if flag else ['-filter_complex',full]

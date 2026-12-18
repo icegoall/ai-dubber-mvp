@@ -15,7 +15,7 @@ and unattended runs. The same `src/` pipeline powers both entry points.
   cloning and style-prompt Voice Design.
 - Mix layered multi-voice Crowd DSP clips with timing, pitch, panning, and depth
   controls.
-- Keep the original soundtrack quietly under Khmer. Demucs and caption covers are optional.
+- Remove source vocals with Demucs and place Khmer subtitles over blurred Chinese captions.
 - Align starts to speech with VAD, find and repair missed dialogue gaps, and
   read hardcoded subtitles with optional RapidOCR.
 - Process episode folders in unattended batch runs, reusing same-stem SRTs and
@@ -59,7 +59,7 @@ only the features you plan to use, preferably in a separate environment first.
 | Hardcoded-subtitle OCR | `python -m pip install rapidocr-onnxruntime` | The GUI and CLI report a clear message when RapidOCR is unavailable. OCR can use CPU; frame sampling and recognition time depend on video length and resolution. |
 | Alternate RapidOCR + ONNX Runtime packages | `python -m pip install rapidocr onnxruntime` | Use this combination when using the standalone `rapidocr` distribution. |
 | Neural speech activity detection | `python -m pip install silero-vad-lite` | The built-in energy VAD remains available when this package is absent. A CPU is sufficient for short clips. |
-| Demucs vocal/BGM separation | `python -m pip install demucs` | Demucs brings a heavier ML stack and may download model weights on first use. A compatible NVIDIA GPU is recommended; CPU separation can be slow. Without Demucs the renderer keeps the full soundtrack. |
+| Demucs vocal/BGM separation | `python -m pip install demucs` | Demucs brings a heavier ML stack and may download model weights on first use. A compatible NVIDIA GPU is recommended; CPU separation can be slow. Required for background-only export. |
 | VoxCPM2 cloning and Voice Design | `python -m pip install voxcpm soundfile` | A CUDA-enabled NVIDIA GPU with at least 8 GB VRAM is recommended. Model weights are fetched when the engine loads; the app falls back to Edge TTS if VoxCPM2 is unavailable. |
 
 Installing these packages can add substantial dependencies, especially Demucs
@@ -89,21 +89,26 @@ folder, then system `PATH`. The source tree needs FFmpeg/FFprobe on `PATH` unles
 paths are configured. The Windows release build stages both executables by
 default; pass `--skip-ffmpeg` to keep them external.
 
-## Reference dubbing defaults
+## Fixed dubbing export
 
-A fresh project keeps the original speech, music and effects at 0.28 throughout the video.
-Khmer runs at 1.8 with strong ducking (9:1). Original Sound in Gaps starts off.
-A saved zero stays muted. Missing volume settings inherit 0.28. Use
-`--bgm-volume 0` for mute or `--no-burn-subs` for audio only over the original picture.
-The default export is H.264/AAC at 1.0×. Khmer burns at bottom center in white
-Leelawadee UI, size 24, outline 2, bottom margin 10 on a 1080-high canvas.
-Cover is off. Check the lowest Chinese line in preview and shorten long translations
-if they wrap over it. Embedded caption heights vary by video.
+The app separates source vocals with Demucs and mixes the resulting background at 0.28
+under Khmer speech at 1.8, with strong ducking. Background Volume can still be adjusted.
+Install Demucs in the same Python environment as the source app with
+`python -m pip install demucs`. For a standalone installation, install Demucs separately
+and make the `demucs` command available on PATH. The first render may download model
+weights and take several minutes. If separation fails, export stops with an error.
+
+The app blurs the Chinese caption area and centers the Khmer captions inside the blur.
+Adjust the four values under **Visuals & Subtitles → Chinese Subtitle Blur Area** until
+the outline covers the embedded text in your source preview. The initial area covers
+the lower part of the frame. Caption placement varies by video. Older projects and presets
+automatically use the fixed export style. Their timeline and supported settings still load.
+The default output stays H.264/AAC at 1.0× speed.
 
 SRT takes priority. Otherwise the app tries optional RapidOCR, uses readable Chinese
 captions with Whisper context, and keeps uncovered speech. Without reliable OCR it
 uses Whisper. Nearby phrases are grouped before translation. Standalone fillers keep
-only the continuous source sound. The configured Gemini model (default
+only the separated background. The configured Gemini model (default
 `gemini-3.8-flash` where available) receives the series glossary. On quota exhaustion,
 retry translation in the same workspace or use `--resume` to reuse completed rows.
 
@@ -123,14 +128,12 @@ stay in place. New versions use a separate timestamped candidate name.
    **3. Generate TTS**. **Run All** runs the pipeline stages together.
 3. Review the subtitle table. Edit start/end times, speaker, source text, and
    Khmer translation. Use **Merge Selected**, **Split Row**, Find & Replace,
-   **Keep Orig**, and Undo/Redo to repair lines. **Ready to Render** runs the
+   **Skip Dub**, and Undo/Redo to repair lines. **Ready to Render** runs the
    preflight checks and points out invalid timings or missing audio clips.
-4. Set audio levels and ducking, optionally enable **Original Sound in Gaps**,
-   choose subtitle burn-in or a hardsub cover mode, then choose **4. Render MP4**.
+4. Adjust the Chinese caption blur area if needed, then choose **4. Render MP4**.
 
-The default voices are **Male - Piseth** and **Female - Sreymom**. You can keep
-the original vocals, tune the bed and voice levels, select export quality, and
-change final playback speed in the GUI. Edits are saved to
+The default voices are **Male - Piseth** and **Female - Sreymom**. You can tune
+background and voice levels, select export quality, and change playback speed in the GUI. Edits are saved to
 `temp/timeline.json`; unsaved project edits can be autosaved every two minutes.
 
 Equivalent CLI examples:
@@ -140,10 +143,10 @@ Equivalent CLI examples:
 python main.py --video input\clip.mp4
 
 # Reuse an SRT, choose the female voice, and burn Khmer subtitles.
-python main.py --video input\clip.mp4 --srt input\clip.srt --voice F --burn-subs
+python main.py --video input\clip.mp4 --srt input\clip.srt --voice F
 
-# Use a blur cover and restore source audio in longer gaps.
-python main.py --video input\clip.mp4 --cover-mode blur --original-in-gaps
+# Let OCR suggest the blur area.
+python main.py --video input\clip.mp4 --auto-cover
 ```
 
 ### Read hardcoded subtitles and auto-cover
@@ -158,7 +161,7 @@ CLI equivalent:
 
 ```powershell
 python main.py --video input\clip.mp4 --read-screen --ocr-fps 2.0 `
-  --ocr-roi 0.05,0.72,0.90,0.25 --auto-cover --cover-mode blur
+  --ocr-roi 0.05,0.72,0.90,0.25 --auto-cover
 ```
 
 ### Start-time sync and missed-parts recovery
