@@ -82,7 +82,7 @@ retried with exponential backoff (up to six attempts for quota errors). Legacy `
 The app separates source vocals with Demucs and mixes the resulting background at 0.28
 under Khmer speech at 1.8, with strong ducking. Background Volume can still be adjusted.
 Install Demucs in the same Python environment as the source app with
-`python -m pip install demucs`. For a standalone installation, install Demucs separately
+`python -m pip install numpy demucs`. For a standalone installation, install Demucs separately
 and make the `demucs` command available on PATH. The first render may download model
 weights and take several minutes. If separation fails, export stops with an error.
 

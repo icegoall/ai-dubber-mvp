@@ -59,7 +59,7 @@ only the features you plan to use, preferably in a separate environment first.
 | Hardcoded-subtitle OCR | `python -m pip install rapidocr-onnxruntime` | The GUI and CLI report a clear message when RapidOCR is unavailable. OCR can use CPU; frame sampling and recognition time depend on video length and resolution. |
 | Alternate RapidOCR + ONNX Runtime packages | `python -m pip install rapidocr onnxruntime` | Use this combination when using the standalone `rapidocr` distribution. |
 | Neural speech activity detection | `python -m pip install silero-vad-lite` | The built-in energy VAD remains available when this package is absent. A CPU is sufficient for short clips. |
-| Demucs vocal/BGM separation | `python -m pip install demucs` | Demucs brings a heavier ML stack and may download model weights on first use. A compatible NVIDIA GPU is recommended; CPU separation can be slow. Required for background-only export. |
+| Demucs vocal/BGM separation | `python -m pip install numpy demucs` | Demucs brings a heavier ML stack and may download model weights on first use. A compatible NVIDIA GPU is recommended; CPU separation can be slow. Required for background-only export. |
 | VoxCPM2 cloning and Voice Design | `python -m pip install voxcpm soundfile` | A CUDA-enabled NVIDIA GPU with at least 8 GB VRAM is recommended. Model weights are fetched when the engine loads; the app falls back to Edge TTS if VoxCPM2 is unavailable. |
 
 Installing these packages can add substantial dependencies, especially Demucs
@@ -94,7 +94,7 @@ default; pass `--skip-ffmpeg` to keep them external.
 The app separates source vocals with Demucs and mixes the resulting background at 0.28
 under Khmer speech at 1.8, with strong ducking. Background Volume can still be adjusted.
 Install Demucs in the same Python environment as the source app with
-`python -m pip install demucs`. For a standalone installation, install Demucs separately
+`python -m pip install numpy demucs`. For a standalone installation, install Demucs separately
 and make the `demucs` command available on PATH. The first render may download model
 weights and take several minutes. If separation fails, export stops with an error.
 

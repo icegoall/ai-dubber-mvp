@@ -39,7 +39,7 @@ def separate_background(video_path: str | Path, mode='keep_original', cache_dir=
         if command is None:
             raise RuntimeError(
                 "Background-only export requires Demucs. Install it with "
-                "'python -m pip install demucs' in the app's Python environment, then retry Render MP4. "
+                "'python -m pip install numpy demucs' in the app's Python environment, then retry Render MP4. "
                 "For the standalone app, make the demucs command available on PATH."
             )
         source = Path(video_path).resolve()
