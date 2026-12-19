@@ -191,7 +191,7 @@ class MainWindow(TabsMixin, QMainWindow):
         logo.setObjectName("brandMark")
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         logo.setFixedSize(38, 38)
-        logo.setPixmap(icon("mic", "#E2E8DE", 21).pixmap(21, 21))
+        logo.setPixmap(icon("mic", "#3C5547", 21).pixmap(21, 21))
         row.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
 
         titles = QVBoxLayout()
@@ -227,7 +227,7 @@ class MainWindow(TabsMixin, QMainWindow):
         row.setSpacing(8)
         self._init_tabs(row)
         self.tab_bar.setObjectName("projectTabBar")
-        self.new_tab_btn = decorate(QPushButton("New Tab"), "plus", "#A6B5A8", 14)
+        self.new_tab_btn = decorate(QPushButton("New Tab"), "plus", "#3C5547", 14)
         self.new_tab_btn.setObjectName("newTabButton")
         self.new_tab_btn.setToolTip("Open another project in a new tab (Ctrl+T)")
         self.new_tab_btn.clicked.connect(self.new_tab)
@@ -262,7 +262,7 @@ class MainWindow(TabsMixin, QMainWindow):
 
         full_width = (QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        def add_action(button, icon_name, color="#B3BFB5"):
+        def add_action(button, icon_name, color="#3C5547"):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             decorate(button, icon_name, color, 16)
             button.setSizePolicy(*full_width)
@@ -293,7 +293,7 @@ class MainWindow(TabsMixin, QMainWindow):
             (self.read_screen_btn, "scan"), (self.open_project_btn, "folder-open"),
             (self.save_project_btn, "save"),
         ):
-            add_action(button, name, "#E9F0E8" if button is self.load_btn else "#B3BFB5")
+            add_action(button, name, "#3C5547" if button is self.load_btn else "#3C5547")
 
         col.addSpacing(4)
         col.addWidget(divider())
@@ -377,7 +377,7 @@ class MainWindow(TabsMixin, QMainWindow):
         hint.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         top.addWidget(hint)
         top.addStretch(1)
-        self.preflight_btn = decorate(QPushButton("Ready to Render"), "check-circle", "#BDD0C0", 15)
+        self.preflight_btn = decorate(QPushButton("Ready to Render"), "check-circle", "#3C5547", 15)
         self.preflight_btn.setObjectName("preflightButton")
         self.preflight_btn.setToolTip("Check timings, missing voice clips and render readiness")
         self.preflight_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -388,9 +388,9 @@ class MainWindow(TabsMixin, QMainWindow):
         steps.setSpacing(8)
         self.step_buttons = []
         specs = (
-            ("1. Transcribe", "transcribe", "subtitles", "#CED8D0", "Transcribe speech from the loaded video"),
-            ("2. Translate", "translate", "book", "#CED8D0", "Translate the dialogue into Khmer"),
-            ("3. Generate TTS", "tts", "mic", "#CED8D0", "Synthesize Khmer speech for the dialogue rows"),
+            ("1. Transcribe", "transcribe", "subtitles", "#3C5547", "Transcribe speech from the loaded video"),
+            ("2. Translate", "translate", "book", "#3C5547", "Translate the dialogue into Khmer"),
+            ("3. Generate TTS", "tts", "mic", "#3C5547", "Synthesize Khmer speech for the dialogue rows"),
             ("4. Render MP4", "render", "download", "#26372A", "Render the final dubbed video"),
         )
         for label, action, icon_name, icon_color, tip in specs:
@@ -667,7 +667,7 @@ class MainWindow(TabsMixin, QMainWindow):
         self.output_name = QLineEdit("dubbed.mp4")
         ev.addWidget(self.output_name)
         self.output_btn = QPushButton("Open Output Folder")
-        decorate(self.output_btn, "folder-open", "#BDCEC0", 15)
+        decorate(self.output_btn, "folder-open", "#3C5547", 15)
         self.output_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         ev.addSpacing(4)
         ev.addWidget(self.output_btn)
@@ -715,11 +715,11 @@ class MainWindow(TabsMixin, QMainWindow):
         self.timeline_meta.setObjectName("timelineMeta")
         head.addWidget(self.timeline_meta)
         head.addStretch(1)
-        self.add_btn = decorate(QPushButton("Add Row"), "plus", "#B8C7BB", 14)
+        self.add_btn = decorate(QPushButton("Add Row"), "plus", "#3C5547", 14)
         self.add_btn.setObjectName("smallButton")
         self.del_btn = QPushButton("Delete Row")
         self.del_btn.setObjectName("smallButton")
-        self.reload_btn = decorate(QPushButton("Reload from Disk"), "refresh", "#B8C7BB", 14)
+        self.reload_btn = decorate(QPushButton("Reload from Disk"), "refresh", "#3C5547", 14)
         self.reload_btn.setObjectName("smallButton")
         self.add_btn.setToolTip("Add a new dialogue row at the current playhead")
         self.del_btn.setToolTip("Remove the selected row")
@@ -1227,8 +1227,8 @@ class MainWindow(TabsMixin, QMainWindow):
             action=QWidget(); actions=QHBoxLayout(action); actions.setContentsMargins(3,0,3,0); actions.setSpacing(4)
             action.setProperty("timelineCell", True)
             play=QPushButton("Play"); regen=QPushButton("Regen")
-            decorate(play, "play", "#D6E2D8", 12)
-            decorate(regen, "refresh", "#D6E2D8", 12)
+            decorate(play, "play", "#3C5547", 12)
+            decorate(regen, "refresh", "#3C5547", 12)
             for button in (play,regen):
                 button.setObjectName("rowActionButton")
                 button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -1239,7 +1239,7 @@ class MainWindow(TabsMixin, QMainWindow):
                 if item:
                     issue=next((i for i in self.preflight_issues if i.get('row_id')==seg.get('id')),None)
                     if issue:
-                        item.setBackground(QColor('#3C2228' if issue['severity']=='error' else '#3C3320'))
+                        item.setBackground(QColor('#F9DEE3' if issue['severity']=='error' else '#F8ECCB'))
         self._loading_table=False
         self._update_timeline_meta()
         self._update_table_empty_state()
